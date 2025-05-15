@@ -775,3 +775,464 @@ def run_all_tests():
 
 if __name__ == "__main__":
     run_all_tests()
+
+import os
+
+class PaddingModes:
+    """
+    Класс для реализации различных режимов набивки (padding)
+    """
+    @staticmethod
+    def zeros_padding(data, block_size):
+        """
+        Режим набивки Zeros: добавляет нули в конец данных до кратности block_size
+        
+        Args:
+            data (bytes): Входные данные
+            block_size (int): Размер блока в байтах
+            
+        Returns:
+            bytes: Дополненные данные
+        """
+        padding_length = block_size - (len(data) % block_size)
+        if padding_length == block_size:
+            return data
+        return data + bytes([0] * padding_length)
+    
+    @staticmethod
+    def zeros_unpadding(data):
+        """
+        Удаление набивки Zeros
+        
+        Args:
+            data (bytes): Данные с набивкой
+            
+        Returns:
+            bytes: Данные без набивки
+        """
+        # Для Zeros padding неточное определение конца данных,
+        # так как могут быть настоящие нули в конце данных
+        # Поэтому часто требуется знать исходную длину данных
+        # Здесь мы просто удаляем нули с конца
+        i = len(data) - 1
+        while i >= 0 and data[i] == 0:
+            i -= 1
+        return data[:i+1]
+    
+    @staticmethod
+    def ansi_x923_padding(data, block_size):
+        """
+        Режим набивки ANSI X.923: добавляет нули, а последний байт - длина набивки
+        
+        Args:
+            data (bytes): Входные данные
+            block_size (int): Размер блока в байтах
+            
+        Returns:
+            bytes: Дополненные данные
+        """
+        padding_length = block_size - (len(data) % block_size)
+        if padding_length == 0:
+            padding_length = block_size
+        return data + bytes([0] * (padding_length - 1)) + bytes([padding_length])
+    
+    @staticmethod
+    def ansi_x923_unpadding(data):
+        """
+        Удаление набивки ANSI X.923
+        
+        Args:
+            data (bytes): Данные с набивкой
+            
+        Returns:
+            bytes: Данные без набивки
+        """
+        padding_length = data[-1]
+        return data[:-padding_length]
+    
+    @staticmethod
+    def pkcs7_padding(data, block_size):
+        """
+        Режим набивки PKCS7: добавляет байты, равные длине набивки
+        
+        Args:
+            data (bytes): Входные данные
+            block_size (int): Размер блока в байтах
+            
+        Returns:
+            bytes: Дополненные данные
+        """
+        padding_length = block_size - (len(data) % block_size)
+        if padding_length == 0:
+            padding_length = block_size
+        return data + bytes([padding_length] * padding_length)
+    
+    @staticmethod
+    def pkcs7_unpadding(data):
+        """
+        Удаление набивки PKCS7
+        
+        Args:
+            data (bytes): Данные с набивкой
+            
+        Returns:
+            bytes: Данные без набивки
+        """
+        padding_length = data[-1]
+        # Проверка корректности набивки (все байты набивки должны быть равны)
+        for i in range(1, padding_length + 1):
+            if data[-i] != padding_length:
+                raise ValueError("Invalid PKCS7 padding")
+        return data[:-padding_length]
+    
+    @staticmethod
+    def iso_10126_padding(data, block_size):
+        """
+        Режим набивки ISO 10126: добавляет случайные байты, последний байт - длина набивки
+        
+        Args:
+            data (bytes): Входные данные
+            block_size (int): Размер блока в байтах
+            
+        Returns:
+            bytes: Дополненные данные
+        """
+        padding_length = block_size - (len(data) % block_size)
+        if padding_length == 0:
+            padding_length = block_size
+        random_padding = os.urandom(padding_length - 1)
+        return data + random_padding + bytes([padding_length])
+    
+    @staticmethod
+    def iso_10126_unpadding(data):
+        """
+        Удаление набивки ISO 10126
+        
+        Args:
+            data (bytes): Данные с набивкой
+            
+        Returns:
+            bytes: Данные без набивки
+        """
+        padding_length = data[-1]
+        return data[:-padding_length]
+
+# Интеграция с существующими режимами шифрования
+class PaddedModeMixin:
+    """
+    Миксин для добавления поддержки набивки (padding) к режимам шифрования
+    """
+    def __init__(self, padding_mode=None):
+        """
+        Инициализация с выбранным режимом набивки
+        
+        Args:
+            padding_mode (str): Режим набивки ("zeros", "ansi_x923", "pkcs7", "iso_10126")
+        """
+        self.padding_mode = padding_mode
+        self.padding_handlers = {
+            "zeros": (PaddingModes.zeros_padding, PaddingModes.zeros_unpadding),
+            "ansi_x923": (PaddingModes.ansi_x923_padding, PaddingModes.ansi_x923_unpadding),
+            "pkcs7": (PaddingModes.pkcs7_padding, PaddingModes.pkcs7_unpadding),
+            "iso_10126": (PaddingModes.iso_10126_padding, PaddingModes.iso_10126_unpadding)
+        }
+
+    def _pad_data(self, data):
+        """
+        Применение набивки к данным
+        """
+        if self.padding_mode is None:
+            return data
+        
+        padding_func, _ = self.padding_handlers.get(self.padding_mode, (None, None))
+        if padding_func is None:
+            raise ValueError(f"Unsupported padding mode: {self.padding_mode}")
+        
+        return padding_func(data, self.bs)
+    
+    def _unpad_data(self, data):
+        """
+        Удаление набивки из данных
+        """
+        if self.padding_mode is None:
+            return data
+        
+        _, unpadding_func = self.padding_handlers.get(self.padding_mode, (None, None))
+        if unpadding_func is None:
+            raise ValueError(f"Unsupported padding mode: {self.padding_mode}")
+        
+        return unpadding_func(data)
+
+
+# Обновленные классы режимов шифрования с поддержкой набивки
+class PaddedECB(ECB, PaddedModeMixin):
+    def __init__(self, camellia, padding_mode=None):
+        ECB.__init__(self, camellia)
+        PaddedModeMixin.__init__(self, padding_mode)
+    
+    def encode(self, b_arr):
+        # Применяем набивку к данным
+        padded_data = self._pad_data(b_arr)
+        # Используем реализацию шифрования из родительского класса
+        encrypted = b''.join(list(super().encode(padded_data)))
+        return encrypted
+    
+    def decode(self, b_arr):
+        # Используем реализацию дешифрования из родительского класса
+        decrypted = b''.join(list(super().decode(b_arr)))
+        # Удаляем набивку
+        return self._unpad_data(decrypted)
+
+
+class PaddedCBC(CBC, PaddedModeMixin):
+    def __init__(self, camellia, c0, padding_mode=None):
+        CBC.__init__(self, camellia, c0)
+        PaddedModeMixin.__init__(self, padding_mode)
+    
+    def encode(self, b_arr):
+        # Применяем набивку к данным
+        padded_data = self._pad_data(b_arr)
+        # Используем реализацию шифрования из родительского класса
+        encrypted = b''.join(list(super().encode(padded_data)))
+        return encrypted
+    
+    def decode(self, b_arr):
+        # Используем реализацию дешифрования из родительского класса
+        decrypted = b''.join(list(super().decode(b_arr)))
+        # Удаляем набивку
+        return self._unpad_data(decrypted)
+
+
+class PaddedOFB(OFB, PaddedModeMixin):
+    def __init__(self, camellia, c0, padding_mode=None):
+        OFB.__init__(self, camellia, c0)
+        PaddedModeMixin.__init__(self, padding_mode)
+    
+    def encode(self, b_arr):
+        # Применяем набивку к данным
+        padded_data = self._pad_data(b_arr)
+        # Используем реализацию шифрования из родительского класса
+        encrypted = b''.join(list(super().encode(padded_data)))
+        return encrypted
+    
+    def decode(self, b_arr):
+        # Используем реализацию дешифрования из родительского класса
+        decrypted = b''.join(list(super().decode(b_arr)))
+        # Удаляем набивку
+        return self._unpad_data(decrypted)
+
+
+class PaddedCFB(CFB, PaddedModeMixin):
+    def __init__(self, camellia, c0, padding_mode=None):
+        CFB.__init__(self, camellia, c0)
+        PaddedModeMixin.__init__(self, padding_mode)
+    
+    def encode(self, b_arr):
+        # Применяем набивку к данным
+        padded_data = self._pad_data(b_arr)
+        # Используем реализацию шифрования из родительского класса
+        encrypted = b''.join(list(super().encode(padded_data)))
+        return encrypted
+    
+    def decode(self, b_arr):
+        # Используем реализацию дешифрования из родительского класса
+        decrypted = b''.join(list(super().decode(b_arr)))
+        # Удаляем набивку
+        return self._unpad_data(decrypted)
+
+
+class PaddedPCBC(PCBC, PaddedModeMixin):
+    def __init__(self, camellia, c0, padding_mode=None):
+        PCBC.__init__(self, camellia, c0)
+        PaddedModeMixin.__init__(self, padding_mode)
+    
+    def encode(self, b_arr):
+        # Применяем набивку к данным
+        padded_data = self._pad_data(b_arr)
+        # Используем реализацию шифрования из родительского класса
+        encrypted = b''.join(list(super().encode(padded_data)))
+        return encrypted
+    
+    def decode(self, b_arr):
+        # Используем реализацию дешифрования из родительского класса
+        decrypted = b''.join(list(super().decode(b_arr)))
+        # Удаляем набивку
+        return self._unpad_data(decrypted)
+
+
+class PaddedCTR(CTR, PaddedModeMixin):
+    def __init__(self, camellia, nonce, padding_mode=None):
+        CTR.__init__(self, camellia, nonce)
+        PaddedModeMixin.__init__(self, padding_mode)
+    
+    def encode(self, b_arr):
+        # Применяем набивку к данным
+        padded_data = self._pad_data(b_arr)
+        # Используем реализацию шифрования из родительского класса
+        encrypted = b''.join(list(super().encode(padded_data)))
+        return encrypted
+    
+    def decode(self, b_arr):
+        # Используем реализацию дешифрования из родительского класса
+        decrypted = b''.join(list(super().decode(b_arr)))
+        # Удаляем набивку
+        return self._unpad_data(decrypted)
+
+
+class PaddedRandomDelta(RandomDelta, PaddedModeMixin):
+    def __init__(self, camellia, c0, delta_function=None, padding_mode=None):
+        RandomDelta.__init__(self, camellia, c0, delta_function)
+        PaddedModeMixin.__init__(self, padding_mode)
+    
+    def encode(self, b_arr):
+        # Применяем набивку к данным
+        padded_data = self._pad_data(b_arr)
+        # Используем реализацию шифрования из родительского класса
+        encrypted = b''.join(list(super().encode(padded_data)))
+        return encrypted
+    
+    def decode(self, b_arr):
+        # Используем реализацию дешифрования из родительского класса
+        decrypted = b''.join(list(super().decode(b_arr)))
+        # Удаляем набивку
+        return self._unpad_data(decrypted)
+
+
+# Тесты для режимов набивки
+def test_padding_modes():
+    """Тестирование различных режимов набивки"""
+    print("\n=== Тестирование режимов набивки ===")
+    
+    # Тестовые данные
+    test_data = b'This is a test string'  # 21 байт
+    block_size = 16  # Размер блока в байтах
+    
+    print(f"Исходные данные ({len(test_data)} байт): {test_data}")
+    
+    # Тестирование Zeros padding
+    zeros_padded = PaddingModes.zeros_padding(test_data, block_size)
+    print(f"Zeros padding ({len(zeros_padded)} байт): {zeros_padded}")
+    zeros_unpadded = PaddingModes.zeros_unpadding(zeros_padded)
+    print(f"После удаления Zeros padding ({len(zeros_unpadded)} байт): {zeros_unpadded}")
+    print(f"Корректно: {zeros_unpadded == test_data}")
+    
+    # Тестирование ANSI X.923 padding
+    ansi_padded = PaddingModes.ansi_x923_padding(test_data, block_size)
+    print(f"ANSI X.923 padding ({len(ansi_padded)} байт): {ansi_padded}")
+    ansi_unpadded = PaddingModes.ansi_x923_unpadding(ansi_padded)
+    print(f"После удаления ANSI X.923 padding ({len(ansi_unpadded)} байт): {ansi_unpadded}")
+    print(f"Корректно: {ansi_unpadded == test_data}")
+    
+    # Тестирование PKCS7 padding
+    pkcs7_padded = PaddingModes.pkcs7_padding(test_data, block_size)
+    print(f"PKCS7 padding ({len(pkcs7_padded)} байт): {pkcs7_padded}")
+    pkcs7_unpadded = PaddingModes.pkcs7_unpadding(pkcs7_padded)
+    print(f"После удаления PKCS7 padding ({len(pkcs7_unpadded)} байт): {pkcs7_unpadded}")
+    print(f"Корректно: {pkcs7_unpadded == test_data}")
+    
+    # Тестирование ISO 10126 padding
+    iso_padded = PaddingModes.iso_10126_padding(test_data, block_size)
+    print(f"ISO 10126 padding ({len(iso_padded)} байт): {iso_padded}")
+    iso_unpadded = PaddingModes.iso_10126_unpadding(iso_padded)
+    print(f"После удаления ISO 10126 padding ({len(iso_unpadded)} байт): {iso_unpadded}")
+    print(f"Корректно: {iso_unpadded == test_data}")
+    
+    
+def test_padded_encryption_ecb():
+    """Тестирование шифрования ECB с различными режимами набивки"""
+    print("\n=== Тестирование шифрования ECB с различными режимами набивки ===")
+    
+    # Генерация случайного ключа и данных
+    key = generate_random_bytes(16)  # 128-битный ключ
+    data = b'This is a test string that is not a multiple of the block size'  # 59 байт
+    
+    print(f"Ключ: {bytes_to_hex(key)}")
+    print(f"Исходные данные ({len(data)} байт): {data}")
+    
+    # Создание шифратора Camellia
+    cipher = Camellia(key)
+    
+    # Тестирование с разными режимами набивки
+    padding_modes = ["zeros", "ansi_x923", "pkcs7", "iso_10126"]
+    
+    for mode in padding_modes:
+        print(f"\nИспользуем режим набивки: {mode}")
+        
+        # Создание экземпляра ECB с набивкой
+        ecb = PaddedECB(cipher, padding_mode=mode)
+        
+        # Шифрование
+        encrypted = ecb.encode(data)
+        print(f"Зашифрованные данные ({len(encrypted)} байт): {bytes_to_hex(encrypted)}")
+        
+        # Дешифрование
+        cipher_dec = Camellia(key, dec=True)
+        ecb_dec = PaddedECB(cipher_dec, padding_mode=mode)
+        decrypted = ecb_dec.decode(encrypted)
+        print(f"Расшифрованные данные ({len(decrypted)} байт): {decrypted}")
+        
+        # Проверка
+        if data == decrypted:
+            print(f"Тест для {mode} пройден: Данные успешно зашифрованы и расшифрованы!")
+        else:
+            print(f"Тест для {mode} не пройден: Расшифрованные данные не совпадают с исходными!")
+
+
+def test_padded_encryption_cbc():
+    """Тестирование шифрования CBC с различными режимами набивки"""
+    print("\n=== Тестирование шифрования CBC с различными режимами набивки ===")
+    
+    # Генерация случайного ключа, IV и данных
+    key = generate_random_bytes(16)  # 128-битный ключ
+    iv = generate_random_bytes(16)   # Вектор инициализации
+    data = b'This is a test string that is not a multiple of the block size'  # 59 байт
+    
+    print(f"Ключ: {bytes_to_hex(key)}")
+    print(f"IV: {bytes_to_hex(iv)}")
+    print(f"Исходные данные ({len(data)} байт): {data}")
+    
+    # Создание шифратора Camellia
+    cipher = Camellia(key)
+    
+    # Тестирование с разными режимами набивки
+    padding_modes = ["zeros", "ansi_x923", "pkcs7", "iso_10126"]
+    
+    for mode in padding_modes:
+        print(f"\nИспользуем режим набивки: {mode}")
+        
+        # Создание экземпляра CBC с набивкой
+        cbc = PaddedCBC(cipher, iv, padding_mode=mode)
+        
+        # Шифрование
+        encrypted = cbc.encode(data)
+        print(f"Зашифрованные данные ({len(encrypted)} байт): {bytes_to_hex(encrypted)}")
+        
+        # Дешифрование
+        cipher_dec = Camellia(key, dec=True)
+        cbc_dec = PaddedCBC(cipher_dec, iv, padding_mode=mode)
+        decrypted = cbc_dec.decode(encrypted)
+        print(f"Расшифрованные данные ({len(decrypted)} байт): {decrypted}")
+        
+        # Проверка
+        if data == decrypted:
+            print(f"Тест для {mode} пройден: Данные успешно зашифрованы и расшифрованы!")
+        else:
+            print(f"Тест для {mode} не пройден: Расшифрованные данные не совпадают с исходными!")
+
+
+def run_padding_tests():
+    """Запуск всех тестов для режимов набивки"""
+    print("\n=== Тестирование режимов набивки для Camellia ===")
+    
+    # Тестирование режимов набивки
+    test_padding_modes()
+    
+    # Тестирование шифрования с набивкой
+    test_padded_encryption_ecb()
+    test_padded_encryption_cbc()
+    
+    # Можно добавить тесты для других режимов шифрования с набивкой
+
+
+if __name__ == "__main__":
+    run_padding_tests()
