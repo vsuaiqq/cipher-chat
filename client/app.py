@@ -2521,6 +2521,18 @@ class MainWindow(QMainWindow):
             "is_file": False
         }
 
+        print('\n')
+        print(
+            f"DecryptionWorker initialized with:\n"
+            f"  Algorithm      : {EncryptionAlgorithm.MAGENTA}\n"
+            f"  Key (hex)      : {aes_key.hex() if isinstance(aes_key, bytes) else aes_key}\n"
+            f"  Encrypted Data : {encrypted_message_b64[:50]}{'...' if len(encrypted_message_b64) > 50 else ''}\n"
+            f"  IV (Base64)    : {iv_b64}\n"
+            f"  Mode           : {encryption_mode}\n"
+            f"  Padding Mode   : {padding_mode}\n"
+        )
+        print('\n')
+
         self.decryption_worker = DecryptionWorker(
             self.crypto_manager,
             algorithm=EncryptionAlgorithm.MAGENTA,  # Добавлен явный алгоритм
