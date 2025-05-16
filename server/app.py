@@ -34,6 +34,8 @@ class SendMessageRequest(BaseModel):
     iv_nonce: str  # IV/nonce в hex-формате
     encryption_mode: str  # Режим шифрования (ECB, CBC, и т.д.)
     padding_mode: str  # Режим набивки (Zeros, PKCS7, и т.д.)
+    is_file: bool
+    file_name: Optional[str]
 
 class DHParamsResponse(BaseModel):
     p: int
@@ -238,6 +240,7 @@ class ConnectionManager:
                             await self.disconnect(chat_id, uid)
 
 async def process_kafka_message(message):
+    print('\n\n', message, '\n\n')
     try:
         if isinstance(message, dict) and message.get("type") == "new_message":
             chat = await chat_service.get_chat(message["chat_id"])
@@ -249,7 +252,7 @@ async def process_kafka_message(message):
                 message["chat_id"],
                 message["sender"],
                 json.dumps({
-                    "type": "message",
+                    "type": "file" if message['message']["is_file"] else "message",
                     "data": message["message"]
                 })
             )
@@ -455,6 +458,8 @@ async def send_message(request: SendMessageRequest):
             "encryption_mode": request.encryption_mode,
             "padding_mode": request.padding_mode,
             "algorithm": chat["algorithm"],
+            "is_file": request.is_file,
+            "file_name": request.file_name,
             "timestamp": datetime.utcnow().isoformat()
         }
         

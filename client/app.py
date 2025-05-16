@@ -54,7 +54,7 @@ class CryptographyManager:
                 mode: CipherMode = CipherMode.CBC, padding_mode: PaddingMode = PaddingMode.PKCS7,
                 iv: bytes = None) -> tuple:        
         if algorithm == EncryptionAlgorithm.Camellia:
-            return self._encrypt_aes(key, plaintext, mode, padding_mode, iv)
+            return self._encrypt_camellia(key, plaintext, mode, padding_mode, iv)
         elif algorithm == EncryptionAlgorithm.MAGENTA:
             return self._encrypt_magenta(key, plaintext, mode, padding_mode, iv)
         else:
@@ -64,7 +64,7 @@ class CryptographyManager:
                 mode: CipherMode = CipherMode.CBC, padding_mode: PaddingMode = PaddingMode.PKCS7,
                 iv: bytes = None) -> bytes:     
         if algorithm == EncryptionAlgorithm.Camellia:
-            return self._decrypt_aes(key, ciphertext, mode, padding_mode, iv)
+            return self._decrypt_camellia(key, ciphertext, mode, padding_mode, iv)
         elif algorithm == EncryptionAlgorithm.MAGENTA:
             return self._decrypt_magenta(key, ciphertext, mode, padding_mode, iv)
         else:
@@ -872,6 +872,10 @@ class ChatTab(QWidget):
                 f'{file_display}'
                 f'</span></div>'
             )
+
+            print('\n\n', file_display, '\n\n')
+
+            print('\n\n', message_html, '\n\n')
         else:
             escaped_text = text.replace("<", "&lt;").replace(">", "&gt;")
             escaped_text_html = escaped_text.replace("\n", "<br/>")
@@ -1616,13 +1620,23 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "File Error", f"Could not read file: {e}")
             current_tab.hide_progress()
             return
+        
+        chat_info = next((c for c in self.db_manager.get_chats() if c['chat_id'] == chat_id), None)
+        if not chat_info:
+            logger.error(f"Cannot send message: Chat info not found for {chat_id}")
+            return
+            
+        algorithm = chat_info['algorithm']
+        mode = chat_info['mode']
+        padding_mode = chat_info['padding']
 
         self.encryption_worker = EncryptionWorker(
-            self.crypto_manager,
-            aes_key,
-            file_data,
-            encryption_mode="CBC",
-            padding_mode="PKCS7"
+            crypto_manager=self.crypto_manager,
+            algorithm=algorithm,
+            key=aes_key,
+            data=file_data,
+            mode=mode,
+            padding_mode=padding_mode
         )
         self.encryption_worker.progress.connect(current_tab.update_progress)
         self.encryption_worker.error.connect(self.on_encryption_error)
@@ -1707,6 +1721,7 @@ class MainWindow(QMainWindow):
 
     @pyqtSlot(dict)
     def handle_incoming_message(self, msg_data: dict):
+        print('\n\n', msg_data, '\n\n')
         chat_id = msg_data.get("chat_id")
         chat_data = self.db_manager.get_chat_encryption_params(chat_id)
         sender = msg_data.get("sender")
@@ -1783,6 +1798,7 @@ class MainWindow(QMainWindow):
 
     @pyqtSlot(dict)
     def handle_incoming_file(self, msg_data: dict):
+        print('\n\n', msg_data, '\n\n')
         chat_id = msg_data.get("chat_id")
         sender = msg_data.get("sender")
         encrypted_file_b64 = msg_data.get("encrypted_message")
