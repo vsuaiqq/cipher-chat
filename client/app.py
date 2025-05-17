@@ -427,30 +427,30 @@ class ApiClient:
 
     def create_chat(self, user_id, algorithm, mode, padding):
         data = {"user_id": user_id, "algorithm": algorithm, "encryption_mode": mode, 'padding_mode': padding}
-        return self._request("post", "/api/chat/create", json=data)
+        return self._request("post", "/chat/create", json=data)
 
     def join_chat(self, chat_id, user_id):
         data = {"chat_id": chat_id, "user_id": user_id}
-        return self._request("post", "/api/chat/join", json=data)
+        return self._request("post", "/chat/join", json=data)
 
     def leave_chat(self, chat_id, user_id):
         data = {"chat_id": chat_id, "user_id": user_id}
-        return self._request("post", "/api/chat/leave", json=data)
+        return self._request("post", "/chat/leave", json=data)
 
     def close_chat(self, chat_id, user_id):
         data = {"chat_id": chat_id, "user_id": user_id}
-        return self._request("post", "/api/chat/close", json=data)
+        return self._request("post", "/chat/close", json=data)
 
     def get_dh_params(self, chat_id):
-        return self._request("get", f"/api/chat/{chat_id}/dh_params")
+        return self._request("get", f"/key/{chat_id}/dh_params")
 
     def store_public_key(self, chat_id, user_id, public_key):
         data = {"chat_id": chat_id, "user_id": user_id, "public_key": public_key}
-        return self._request("post", "/api/chat/public_key", json=data)
+        return self._request("post", "/key/public_key", json=data)
 
     def get_participant_key(self, chat_id, user_id):
         params = {"user_id": user_id}
-        return self._request("get", f"/api/chat/{chat_id}/participant_key", params=params)
+        return self._request("get", f"/key/{chat_id}/participant_key", params=params)
 
     def send_message(self, chat_id, user_id, encrypted_message, iv_nonce,
                      encryption_mode, padding_mode, is_file=False, file_name=None):
@@ -464,16 +464,7 @@ class ApiClient:
             "is_file": is_file,
             "file_name": file_name if is_file else None
         }
-        return self._request("post", "/api/chat/send", json=data)
-
-    def get_chat_messages(self, chat_id, user_id, since=None):
-        params = {"user_id": user_id}
-        if since:
-            params["since"] = since
-        return self._request("get", f"/api/chat/{chat_id}/messages", params=params)
-
-    def get_user_chats(self, user_id):
-        return self._request("get", f"/api/user/{user_id}/chats")
+        return self._request("post", "/message/send", json=data)
 
 class WebSocketClient(QThread):
 

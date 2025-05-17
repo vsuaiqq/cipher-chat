@@ -8,9 +8,9 @@ async def lifespan(app: FastAPI):
     container = Container()
     app.container = container
 
-    await container.init_resources()
+    container.init_resources()
 
-    kafka = await container.kafka()
+    kafka = container.kafka_components()
     await kafka.consumer.start()
     await kafka.producer.start()
 
@@ -19,4 +19,4 @@ async def lifespan(app: FastAPI):
     await kafka.producer.stop()
     await kafka.consumer.stop()
 
-    await container.shutdown_resources()
+    container.shutdown_resources()
