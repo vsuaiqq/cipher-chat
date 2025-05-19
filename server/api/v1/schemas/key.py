@@ -1,20 +1,24 @@
-from pydantic import BaseModel, validator
+from pydantic import BaseModel, Field
+from typing import Optional, Literal
 
+class BaseKeyActionMeta(BaseModel):
+    chat_id: str
 
-class DHParamsResponse(BaseModel):
+class GetDHParamsResponse(BaseKeyActionMeta):
     p: int
     g: int
 
-class DHPublicKeyResponse(BaseModel):
-    public_key: int
-
-class DHPublicKeyRequest(BaseModel):
-    chat_id: str
+class StorePublicKeyRequest(BaseKeyActionMeta):
     user_id: str
     public_key: int
-    
-    @validator('public_key')
-    def validate_public_key(cls, v):
-        if v < 2:
-            raise ValueError('Public key must be greater than 1')
-        return v
+
+class StorePublicKeyResponse(BaseKeyActionMeta):
+    status: Literal['stored'] = Field(default='stored')
+    user_id: str
+    encryption_ready: bool
+    other_participant: Optional[str]
+    other_public_key: Optional[int]
+
+class GetParticipantKeyResponse(BaseKeyActionMeta):
+    participant_id: Optional[str]
+    public_key: Optional[int]

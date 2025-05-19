@@ -1,16 +1,16 @@
 import logging
 import json
 
-from services.chat_service import ChatService
+from repositories.chat_repository import ChatRepository
 from infrastructure.messaging.websocket.connection_manager import ConnectionManager
 
 logger = logging.getLogger(__name__)
 
 
-async def process_kafka_message(message, chat_service: ChatService, connection_manager: ConnectionManager):
+async def process_kafka_message(message, repo: ChatRepository, connection_manager: ConnectionManager):
     try:
         if isinstance(message, dict) and message.get("type") == "new_message":
-            chat = await chat_service.get_chat(message["chat_id"])
+            chat = await repo.get_chat(message["chat_id"])
             if not chat:
                 logger.warning(f"Chat {message['chat_id']} not found for message processing")
                 return

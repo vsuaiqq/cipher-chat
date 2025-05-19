@@ -1,13 +1,16 @@
-from pydantic import BaseModel, validator
-from typing import Optional
+from pydantic import BaseModel, Field
+from typing import Optional, Literal
 
-
-class SendMessageRequest(BaseModel):
+class BaseMessageActionMeta(BaseModel):
     chat_id: str
     user_id: str
-    encrypted_message: str  # Зашифрованное сообщение в hex-формате
-    iv_nonce: str  # IV/nonce в hex-формате
-    encryption_mode: str  # Режим шифрования (ECB, CBC, и т.д.)
-    padding_mode: str  # Режим набивки (Zeros, PKCS7, и т.д.)
+
+class SendMessageRequest(BaseMessageActionMeta):
+    encrypted_message: str
+    iv_nonce: str
     is_file: bool
     file_name: Optional[str]
+
+class SendMessageResponse(BaseMessageActionMeta):
+    status: Literal['sent'] = Field(default='sent')
+    message_id: str

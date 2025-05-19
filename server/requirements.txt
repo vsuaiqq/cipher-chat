@@ -7,3 +7,7 @@ python-dotenv
 python-multipart
 dependency_injector
 websockets
+sqlalchemy
+asyncpg
+alembic
+psycopg2-binary

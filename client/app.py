@@ -2072,7 +2072,7 @@ class MainWindow(QMainWindow):
             try:
                 response = self.api_client.leave_chat(chat_id, self.user_id)
 
-                if response.get("status") == "success" or response.get("message", "").startswith("Successfully left"):
+                if response.get("status") == "leaved" or response.get("message", "").startswith("Successfully left"):
                     logger.info(f"Successfully left chat {chat_id} via API.")
                     self.cleanup_after_leave_or_close(chat_id)
                     QMessageBox.information(self, "Chat Left", f"You have left chat {chat_id[:8]}...")
@@ -2109,7 +2109,7 @@ class MainWindow(QMainWindow):
             try:
                 response = self.api_client.close_chat(chat_id, self.user_id)
 
-                if response.get("status") == "success" or response.get("message", "").startswith("Chat closed"):
+                if response.get("status") == "closed" or response.get("message", "").startswith("Chat closed"):
                     logger.info(f"Successfully closed chat {chat_id} via API.")
                     self.cleanup_after_leave_or_close(chat_id)
                     QMessageBox.information(self, "Chat Closed", f"Chat {chat_id[:8]}... has been closed.")
