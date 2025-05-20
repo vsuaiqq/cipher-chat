@@ -31,8 +31,10 @@ import os
 from enum import Enum
 from typing import List, Tuple, Optional
 
-from diffie_hellman.diffie_hellman import DiffieHellman
-from algs.magenta import MAGENTA, CipherMode, PaddingMode
+from crypto.diffie_hellman.diffie_hellman import DiffieHellman
+from crypto.base.cipher import PaddingMode, CipherMode
+from crypto.symmetric.camellia import CAMELLIA
+from crypto.symmetric.magenta import MAGENTA
 
 logging.basicConfig(level=logging.INFO,
                     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
@@ -72,11 +74,19 @@ class CryptographyManager:
 
     def _encrypt_camellia(self, key: bytes, plaintext: bytes, mode: CipherMode, 
                      padding_mode: PaddingMode, iv: bytes = None) -> tuple:
-        return plaintext
+        if iv is None:
+            iv = self.generate_iv(16)
+        cipher = CAMELLIA(key)
+        ciphertext = cipher.encrypt(plaintext, mode=mode, iv=iv, padding=padding_mode)
+        
+        return ciphertext, iv
 
     def _decrypt_camellia(self, key: bytes, ciphertext: bytes, mode: CipherMode,
                      padding_mode: PaddingMode, iv: bytes) -> bytes:
-        return ciphertext
+        cipher = CAMELLIA(key)
+        plaintext = cipher.decrypt(ciphertext, mode=mode, iv=iv, padding=padding_mode)
+        
+        return plaintext
 
     def _encrypt_magenta(self, key: bytes, plaintext: bytes, mode: CipherMode,
                          padding_mode: PaddingMode, iv: bytes = None) -> tuple:

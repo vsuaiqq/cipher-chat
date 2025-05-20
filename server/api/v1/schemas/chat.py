@@ -4,7 +4,7 @@ from typing import Literal
 
 class Algorithm(str, Enum):
     magenta = "MAGENTA"
-    camellia = "CAMELLIA"
+    camellia = "Camellia"
 
 class EncryptionMode(str, Enum):
     ECB = "ECB"
