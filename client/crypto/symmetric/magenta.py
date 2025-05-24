@@ -9,17 +9,9 @@ class MAGENTA(SymmetricCipher):
 
     def __init__(self, key: bytes):
         super().__init__(key)
-        if len(key) != self.KEY_SIZE:
-            raise ValueError(f"Ключ должен быть ровно {self.KEY_SIZE} байт (128 бит)")
 
         self.K1 = key[:8]
         self.K2 = key[8:16]
-        
-        #if self.K1 == self.K2:
-        #    raise ValueError("Обнаружен слабый ключ: K1 = K2. Используйте разные подключи.")
-        
-        if all(b == 0 for b in self.K1) or all(b == 0 for b in self.K2):
-            raise ValueError("Обнаружен слабый ключ: все нулевые подключи недопустимы.")
             
         self._generate_gf256_tables()
     
@@ -47,7 +39,7 @@ class MAGENTA(SymmetricCipher):
             self.f_table[i] = self._f(i)
     
     def _f(self, x: int) -> int:
-        if x == 0:
+        if x == 255:
             return 0
         return self.exp_table[x]
     
@@ -57,7 +49,8 @@ class MAGENTA(SymmetricCipher):
         return (self.f_table[x ^ fy], self.f_table[y ^ fx])
     
     def _pi(self, data: bytes) -> bytes:
-        assert len(data) == 16, "Функция π требует блок из 16 байт"
+        if len(data) != self.BLOCK_SIZE:
+            raise ValueError(f"Data size must be exactly {self.BLOCK_SIZE} bytes")
         
         result = bytearray(16)
         for i in range(8):
@@ -97,7 +90,7 @@ class MAGENTA(SymmetricCipher):
     
     def encrypt_block(self, plaintext: bytes) -> bytes:
         if len(plaintext) != self.BLOCK_SIZE:
-            raise ValueError(f"Размер блока должен быть ровно {self.BLOCK_SIZE} байт")
+            raise ValueError(f"Block size must be exactly {self.BLOCK_SIZE} bytes")
         
         L = plaintext[:8]
         R = plaintext[8:16]
@@ -118,7 +111,7 @@ class MAGENTA(SymmetricCipher):
     
     def decrypt_block(self, ciphertext: bytes) -> bytes:
         if len(ciphertext) != self.BLOCK_SIZE:
-            raise ValueError(f"Размер блока должен быть ровно {self.BLOCK_SIZE} байт")
+            raise ValueError(f"Block size must be exactly {self.BLOCK_SIZE} bytes")
         
         R = ciphertext[:8]
         L = ciphertext[8:16]
@@ -136,4 +129,3 @@ class MAGENTA(SymmetricCipher):
             R, L = L, bytes(R_new)
         
         return L + R
-

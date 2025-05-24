@@ -7,7 +7,6 @@ from di.resources import (
     init_kafka_components,
     init_repositories,
 )
-from event_handlers.dispatcher import process_kafka_message
 from db.session import get_session
 
 
@@ -36,12 +35,7 @@ class Container(containers.DeclarativeContainer):
 
     kafka_components = providers.Resource(
         init_kafka_components,
-        settings=config,
-        callback=providers.Callable(
-            lambda repo, conn_mgr: lambda event: process_kafka_message(event, repo, conn_mgr),
-            repo=repositories.provided.chat,
-            conn_mgr=infra_clients.provided.websocket,
-        ),
+        settings=config
     )
 
     services = providers.Singleton(

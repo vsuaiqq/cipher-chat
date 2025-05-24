@@ -9,6 +9,7 @@ from typing import Dict, Optional
 from datetime import datetime
 import random
 import logging
+import asyncio
 from pathlib import Path
 
 import requests
@@ -18,21 +19,19 @@ from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
                              QTextEdit, QProgressBar, QComboBox, QTabWidget,
                              QFileDialog, QListWidget, QMessageBox, QSplitter,
                              QDialog, QDialogButtonBox, QFormLayout, QMenu)
-from PyQt5.QtCore import Qt, QThread, pyqtSignal, pyqtSlot, QUrl
+from PyQt5.QtCore import Qt, QThread, pyqtSignal, pyqtSlot, QUrl, QTimer
 from PyQt5.QtGui import QIcon, QTextCursor
+from qasync import QEventLoop
 
 from cryptography.hazmat.backends import default_backend
 import sqlite3
-import hashlib
 
 from enum import Enum
 
-import os
-from enum import Enum
-from typing import List, Tuple, Optional
-
+from messaging.kafka.consumer import KafkaEventConsumer
 from crypto.diffie_hellman.diffie_hellman import DiffieHellman
-from crypto.base.cipher import PaddingMode, CipherMode
+from crypto.base.key import derive_cipher_key_16
+from crypto.base.modes import PaddingMode, CipherMode
 from crypto.symmetric.camellia import CAMELLIA
 from crypto.symmetric.magenta import MAGENTA
 
@@ -478,8 +477,6 @@ class ApiClient:
 
 class WebSocketClient(QThread):
 
-    message_received = pyqtSignal(dict)
-    file_received = pyqtSignal(dict)
     connected = pyqtSignal()
     disconnected = pyqtSignal()
     encryption_ready = pyqtSignal(str)
@@ -524,12 +521,6 @@ class WebSocketClient(QThread):
                 if msg_type == "user_left":
                     logger.info(f"User {msg_data.get('user_id')} left chat {chat_id}")
                     self.user_left.emit(data)
-                elif msg_type == "message":
-                    logger.debug(f"Received message for chat {chat_id}")
-                    self.message_received.emit(msg_data)
-                elif msg_type == "file":
-                    logger.debug(f"Received file metadata for chat {chat_id}")
-                    self.file_received.emit(msg_data)
                 elif msg_type == "encryption_ready":
                     logger.info(f"Encryption ready for chat {chat_id}")
                     self.encryption_ready.emit(chat_id)
@@ -609,23 +600,6 @@ class WebSocketClient(QThread):
                 logger.info(f"WebSocket close() called for chat {self.chat_id}.")
             except Exception as e:
                 logger.error(f"Error during WebSocket close for {self.chat_id}: {e}")
-
-def derive_aes_key(shared_secret: int, key_size: int = 32) -> bytes:
-    if key_size not in [16, 24, 32]:
-        raise ValueError("Invalid AES key size. Must be 16, 24, or 32 bytes.")
-    
-    key_size=16
-
-    try:
-        byte_len = (shared_secret.bit_length() + 7) // 8
-        shared_secret_bytes = shared_secret.to_bytes(byte_len, byteorder='big')
-    except OverflowError:
-        logger.error("Shared secret too large to convert to bytes directly.")
-        shared_secret_bytes = str(shared_secret).encode('utf-8')
-
-    hashed = hashlib.sha256(shared_secret_bytes).digest()
-
-    return hashed[:key_size]
 
 class EncryptionWorker(QThread):
 
@@ -1000,6 +974,11 @@ class MainWindow(QMainWindow):
 
         self.api_client = ApiClient(base_url=api_base_url)
         self.ws_client = WebSocketClient(base_url=ws_base_url, parent=self)
+        self.kafka_consumer = KafkaEventConsumer(
+            bootstrap_servers=f"{'localhost'}:{'29092'}",
+            topics=['chat_messages'],
+            callback=self.kafka_producer_callback
+        )
         self.crypto_manager = CryptographyManager()
         self.db_manager = DatabaseManager()
 
@@ -1014,11 +993,35 @@ class MainWindow(QMainWindow):
         self.chats_list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.chats_list.customContextMenuRequested.connect(self.show_chat_context_menu)
 
-        self.connect_ws_signals()
-
-        self.load_chats()
+        QTimer.singleShot(0, self.run_async_init)
 
         self.statusBar().showMessage("Ready. Your User ID: " + self.user_id)
+    
+    def run_async_init(self):
+        asyncio.create_task(self.async_init())
+
+    async def async_init(self):
+        await self.kafka_consumer.start()
+        self.connect_ws_signals()
+        self.load_chats()
+    
+    def kafka_producer_callback(self, data):
+        msg_type = data.get("type")
+        msg_data = data.get("data", {})
+        recipient_id = msg_data.get("recipient")
+        chat_id = msg_data.get("chat_id")
+
+        print('\n\n', data, '\n\n')
+
+        if recipient_id != self.user_id:
+            return
+
+        if msg_type == "message":
+            logger.debug(f"Received message for chat {chat_id}")
+            self.handle_incoming_message(msg_data)
+        if msg_type == "file":
+            logger.debug(f"Received file metadata for chat {chat_id}")
+            self.handle_incoming_file(msg_data)
 
     def init_ui(self):
         self.central_widget = QWidget()
@@ -1065,8 +1068,6 @@ class MainWindow(QMainWindow):
         self.setLayout(main_layout)
 
     def connect_ws_signals(self):
-        self.ws_client.message_received.connect(self.handle_incoming_message)
-        self.ws_client.file_received.connect(self.handle_incoming_file)
         self.ws_client.connected.connect(self.on_ws_connected)
         self.ws_client.disconnected.connect(self.on_ws_disconnected)
         self.ws_client.encryption_ready.connect(self.on_encryption_ready)
@@ -1463,7 +1464,7 @@ class MainWindow(QMainWindow):
             shared_secret_int = DiffieHellman.generate_shared_secret(p, other_public_key, local_private_key)
             logger.debug(f"DH: Calculated shared secret (int) for {chat_id}: {shared_secret_int}")
             
-            aes_key = derive_aes_key(shared_secret_int, key_size=32)
+            aes_key = derive_cipher_key_16(shared_secret_int)
             logger.info(f"DH: Derived AES key for chat {chat_id}.")
 
             self.chat_keys[chat_id] = aes_key
@@ -2032,16 +2033,17 @@ class MainWindow(QMainWindow):
 
         menu.addSeparator()
 
+        copy_id_action = menu.addAction("Copy Chat ID")
+        copy_id_action.triggered.connect(lambda: QApplication.clipboard().setText(chat_id))
+
+        menu.addSeparator()
+
         leave_action = menu.addAction("Leave Chat")
         leave_action.triggered.connect(lambda: self.leave_chat(chat_id))
 
         if chat_info.get('is_creator', False):
             close_action = menu.addAction("Close Chat (for All)")
             close_action.triggered.connect(lambda: self.close_chat(chat_id))
-
-        menu.addSeparator()
-        delete_local_action = menu.addAction("Delete Local Data Only")
-        delete_local_action.triggered.connect(lambda: self.delete_local_chat_data(chat_id))
 
         menu.exec_(self.chats_list.viewport().mapToGlobal(position))
 
@@ -2285,6 +2287,11 @@ class MainWindow(QMainWindow):
 
 if __name__ == '__main__':
     app = QApplication(sys.argv)
+    loop = QEventLoop(app)
+    asyncio.set_event_loop(loop)
+
     main_window = MainWindow()
     main_window.show()
-    sys.exit(app.exec_())
+
+    with loop:
+        loop.run_forever()

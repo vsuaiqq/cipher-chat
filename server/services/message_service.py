@@ -33,11 +33,13 @@ class MessageService:
                 detail="Encryption not established for this chat")
 
         message_id = str(uuid4())
+        recipient = [p.user_id for p in participants if p.user_id != data.user_id][0]
         
         message = {
             "message_id": message_id,
             "chat_id": data.chat_id,
             "sender": data.user_id,
+            "recipient": recipient,
             "encrypted_message": data.encrypted_message,
             "iv_nonce": data.iv_nonce,
             "is_file": data.is_file,
@@ -46,10 +48,11 @@ class MessageService:
         }
         
         await self.producer.send_event("chat_messages", {
-            "type": "new_message",
+            "type": "file" if data.is_file else "message",
             "chat_id": data.chat_id,
             "sender": data.user_id,
-            "message": message
+            "recipient": recipient,
+            "data": message
         })
 
         return SendMessageResponse(

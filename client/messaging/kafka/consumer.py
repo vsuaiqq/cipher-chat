@@ -27,6 +27,6 @@ class KafkaEventConsumer:
         async for msg in self._consumer:
             data = msg.value
             try:
-                await self.callback(data)
+                self.callback(data)
             except Exception as e:
                 raise e

@@ -12,12 +12,10 @@ async def lifespan(app: FastAPI):
 
     kafka = container.kafka_components()
     
-    await kafka.consumer.start()
     await kafka.producer.start()
 
     yield
 
     await kafka.producer.stop()
-    await kafka.consumer.stop()
 
     container.shutdown_resources()

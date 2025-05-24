@@ -1,27 +1,24 @@
 from abc import ABC, abstractmethod
-from enum import Enum
 from typing import Optional
 import os
 
-class PaddingMode(Enum):
-    ZEROS = 0
-    ANSI_X923 = 1
-    PKCS7 = 2
-    ISO_10126 = 3
-
-class CipherMode(Enum):
-    ECB = 0
-    CBC = 1
-    PCBC = 2
-    CFB = 3
-    OFB = 4
-    CTR = 5
-    RANDOM_DELTA = 6
+from crypto.base.modes import PaddingMode, CipherMode
 
 class SymmetricCipher(ABC):
 
+    ALLOWED_KEY_SIZES = [16]
+
     def __init__(self, key: bytes):
+        self._validate_key(key)
         self.key = key
+    
+    def _validate_key(self, key: bytes):
+        if len(key) not in self.ALLOWED_KEY_SIZES:
+            raise ValueError(
+                f"Invalid key size: {len(key)} bytes. Allowed: {self.ALLOWED_KEY_SIZES}"
+            )
+        if all(b == 0 for b in key):
+            raise ValueError("Weak key detected: all-zero bytes are not allowed.")
     
     def _generate_iv(self) -> bytes:
         return os.urandom(self.BLOCK_SIZE)
@@ -41,7 +38,7 @@ class SymmetricCipher(ABC):
         elif mode == PaddingMode.ISO_10126:
             padding = os.urandom(pad_len - 1) + bytes([pad_len])
         else:
-            raise ValueError(f"Неизвестный режим дополнения: {mode}")
+            raise ValueError(f"Unknown padding mode: {mode}")
         
         return data + padding
     
@@ -50,7 +47,7 @@ class SymmetricCipher(ABC):
             return b''
             
         if len(data) % self.BLOCK_SIZE != 0:
-            raise ValueError("Некорректная длина данных для удаления дополнения")
+            raise ValueError("Invalid data length for removing padding")
         
         if mode == PaddingMode.ZEROS:
             i = len(data) - 1
@@ -68,14 +65,14 @@ class SymmetricCipher(ABC):
             if pad_len == 0 or pad_len > self.BLOCK_SIZE:
                 if pad_len == 0:
                     return data
-                raise ValueError("Некорректное значение дополнения")
+                raise ValueError("Invalid padding value")
             
             if mode == PaddingMode.PKCS7:
                 for i in range(len(data) - pad_len, len(data)):
                     if data[i] != pad_len:
                         if all(b != pad_len for b in data[-pad_len:-1]):
                             return data
-                        raise ValueError("Некорректное дополнение PKCS7")
+                        raise ValueError("Invalid PKCS7 padding")
             
             elif mode == PaddingMode.ANSI_X923:
                 for i in range(len(data) - pad_len, len(data) - 1):
@@ -85,7 +82,7 @@ class SymmetricCipher(ABC):
             return data[:-pad_len]
         
         else:
-            raise ValueError(f"Неизвестный режим дополнения: {mode}")
+            raise ValueError(f"Unknown padding mode: {mode}")
     
     def encrypt(self, data: bytes, mode: CipherMode = CipherMode.ECB, 
                 iv: Optional[bytes] = None, padding: PaddingMode = PaddingMode.PKCS7) -> bytes:
@@ -100,7 +97,7 @@ class SymmetricCipher(ABC):
                 result = bytearray(iv)
             else:
                 if len(iv) != self.BLOCK_SIZE:
-                    raise ValueError(f"IV должен быть размером {self.BLOCK_SIZE} байт")
+                    raise ValueError(f"IV must be {self.BLOCK_SIZE} bytes long")
                 result = bytearray(iv)
         else:
             result = bytearray()
@@ -192,7 +189,7 @@ class SymmetricCipher(ABC):
                 delta = self.encrypt_block(delta)
         
         else:
-            raise ValueError(f"Неизвестный режим шифрования: {mode}")
+            raise ValueError(f"Unknown cypher mode: {mode}")
         
         return bytes(result)
     
@@ -202,7 +199,7 @@ class SymmetricCipher(ABC):
             return b''
             
         if len(data) % self.BLOCK_SIZE != 0:
-            raise ValueError(f"Длина данных должна быть кратна {self.BLOCK_SIZE}")
+            raise ValueError(f"Data length must be a multiple of {self.BLOCK_SIZE}")
         
         if mode != CipherMode.ECB and iv is None:
             iv = data[:self.BLOCK_SIZE]
@@ -300,7 +297,7 @@ class SymmetricCipher(ABC):
                 delta = self.encrypt_block(delta)
         
         else:
-            raise ValueError(f"Неизвестный режим шифрования: {mode}")
+            raise ValueError(f"Unknown cypher mode: {mode}")
         
         return self._unpad_data(bytes(result), padding)
     

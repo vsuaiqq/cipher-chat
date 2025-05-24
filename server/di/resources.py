@@ -3,7 +3,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import Settings
 from di.datatypes import InfraClients, Services, KafkaComponents, Repositories
-from infrastructure.messaging.kafka.consumer import KafkaEventConsumer
 from infrastructure.messaging.kafka.producer import KafkaEventProducer
 from infrastructure.messaging.websocket.connection_manager import ConnectionManager
 from repositories.chat_repository import ChatRepository
@@ -26,18 +25,11 @@ def init_infra_clients() -> InfraClients:
         websocket=websocket
     )
 
-def init_kafka_components(settings: Settings, callback: Any) -> KafkaComponents:
+def init_kafka_components(settings: Settings) -> KafkaComponents:
     producer = KafkaEventProducer(settings.kafka_bootstrap_servers)
 
-    consumer = KafkaEventConsumer(
-        bootstrap_servers=settings.kafka_bootstrap_servers,
-        topics=[settings.KAFKA_TOPIC],
-        callback=callback
-    )
-
     return KafkaComponents(
-        producer=producer,
-        consumer=consumer
+        producer=producer
     )
 
 def init_services(chat_repository: ChatRepository, producer: KafkaEventProducer, connection_manager: ConnectionManager) -> Services:
