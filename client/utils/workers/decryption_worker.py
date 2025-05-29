@@ -33,31 +33,29 @@ class DecryptionWorker(QThread):
             encrypted_bytes = base64.b64decode(self.encrypted_data_b64)
             iv_bytes = base64.b64decode(self.iv_b64)
 
+            def report_progress(percent):
+                if self.cancelled:
+                    raise Exception("cancelled")
+                self.progress.emit(percent)
+
             decrypted_data = self.crypto_manager.decrypt(
-                self.algorithm, self.key, encrypted_bytes,
-                mode=self.mode, padding_mode=self.padding_mode, iv=None
+                self.algorithm,
+                self.key,
+                encrypted_bytes,
+                mode=self.mode,
+                padding_mode=self.padding_mode,
+                iv=None,
+                progress_callback=report_progress
             )
 
-            steps = 5
-            for i in range(steps):
-                if self.cancelled:
-                    self.error.emit("Decryption cancelled")
-                    self._is_running = False
-                    return
-                time.sleep(0.01)
-                self.progress.emit(int((i + 1) / steps * 100))
-
-            if self.cancelled:
-                self.error.emit("Decryption cancelled")
-            else:
-                self.progress.emit(100)
-                self.result.emit(decrypted_data)
+            self.result.emit(decrypted_data)
 
         except Exception as e:
-            logger.exception(f"Decryption error: {e}")
-            self.error.emit(f"Decryption error: {str(e)}")
+            self.error.emit(str(e))
+
         finally:
             self._is_running = False
+
 
     def cancel(self):
         if self._is_running:

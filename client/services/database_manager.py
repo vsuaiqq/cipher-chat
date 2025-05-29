@@ -1,7 +1,4 @@
-import time
-import os
 import logging
-import random
 import sqlite3
 from pathlib import Path
 
@@ -14,13 +11,16 @@ logger = logging.getLogger("SecureChat")
 
 class DatabaseManager:
     
-    def __init__(self, db_path="secure_chat.db"):
-        timestamp = int(time.time() * 1000)
-        rand_suffix = random.randint(10000, 99999)
-        db_name = f"secure_chat_{timestamp}_{rand_suffix}.db"
-        self.db_path = Path(db_name)
+    def __init__(self, user_id: str, db_filename="secure_chat.db"):
+        self.user_id = user_id
+
+        base_dir = Path("local_data")
+        user_dir = base_dir / user_id
+        user_dir.mkdir(parents=True, exist_ok=True)
+
+        self.db_path = user_dir / db_filename
         logger.info(f"Initializing database at: {self.db_path.resolve()}")
-        
+
         self.init_db()
         self.migrate_db()
 
@@ -59,6 +59,7 @@ class DatabaseManager:
             is_file BOOLEAN DEFAULT 0,
             file_name TEXT,
             file_path TEXT, -- Path where the decrypted file is stored locally
+            file_bytes BLOB,
             FOREIGN KEY (chat_id) REFERENCES chats (chat_id) ON DELETE CASCADE -- Cascade delete
         )
         ''')
@@ -141,17 +142,17 @@ class DatabaseManager:
 
     def save_message(self, message_id, chat_id, sender, timestamp, encrypted_message,
                        decrypted_message, iv_nonce, encryption_mode, padding_mode,
-                       is_file=False, file_name=None, file_path=None):
+                       is_file=False, file_name=None, file_path=None, file_bytes=None):
         conn = self._get_connection()
         cursor = conn.cursor()
         try:
             cursor.execute('''
             INSERT OR REPLACE INTO messages
             (message_id, chat_id, sender, timestamp, encrypted_message, decrypted_message,
-             iv_nonce, encryption_mode, padding_mode, is_file, file_name, file_path)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             iv_nonce, encryption_mode, padding_mode, is_file, file_name, file_path, file_bytes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (message_id, chat_id, sender, timestamp, encrypted_message, decrypted_message,
-                  iv_nonce, encryption_mode, padding_mode, is_file, file_name, file_path))
+                  iv_nonce, encryption_mode, padding_mode, is_file, file_name, file_path, file_bytes))
             conn.commit()
             logger.debug(f"Saved message {message_id} for chat {chat_id}.")
         except sqlite3.Error as e:
@@ -216,7 +217,7 @@ class DatabaseManager:
         messages_data = []
         try:
             cursor.execute('''
-            SELECT message_id, sender, timestamp, decrypted_message, is_file, file_name, file_path
+            SELECT message_id, sender, timestamp, decrypted_message, is_file, file_name, file_path, file_bytes
             FROM messages
             WHERE chat_id = ?
             ORDER BY timestamp ASC
@@ -230,7 +231,8 @@ class DatabaseManager:
                     "text": msg[3],
                     "is_file": bool(msg[4]),
                     "file_name": msg[5],
-                    "file_path": msg[6]
+                    "file_path": msg[6],
+                    "file_bytes": bytes(msg[7]) if msg[7] else None
                 }
                 for msg in messages
             ]
@@ -301,14 +303,5 @@ class DatabaseManager:
         finally:
             conn.close()
 
-
     def close_db(self):
         pass
-
-    def delete_db_file(self):
-        try:
-            if self.db_path.exists():
-                os.remove(self.db_path)
-                logger.info(f"Deleted database file: {self.db_path}")
-        except OSError as e:
-            logger.error(f"Error deleting database file {self.db_path}: {e}")

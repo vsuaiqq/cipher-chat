@@ -4,6 +4,7 @@ from services.chat_service import ChatService
 from services.message_service import MessageService
 from services.key_service import KeyService
 from services.websocket_service import WebsocketService
+from services.auth_service import AuthService
 from repositories.chat_repository import ChatRepository
 from infrastructure.messaging.kafka.producer import KafkaEventProducer
 from infrastructure.messaging.websocket.connection_manager import ConnectionManager
@@ -26,3 +27,4 @@ class Services:
     message: MessageService
     key: KeyService
     websocket: WebsocketService
+    auth: AuthService

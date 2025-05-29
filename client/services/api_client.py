@@ -34,6 +34,14 @@ class ApiClient:
         except json.JSONDecodeError:
             logger.error(f"Failed to decode JSON response from {method} {url}")
             raise ValueError(f"Invalid JSON response from {url}")
+    
+    def register(self, username: str, password: str):
+        data = {"username": username, "password": password}
+        return self._request("post", "/auth/register", json=data)
+
+    def login(self, username: str, password: str):
+        data = {"username": username, "password": password}
+        return self._request("post", "/auth/login", json=data)
 
     def create_chat(self, user_id, algorithm, mode, padding):
         data = {"user_id": user_id, "algorithm": algorithm, "encryption_mode": mode, 'padding_mode': padding}
@@ -63,7 +71,7 @@ class ApiClient:
         return self._request("get", f"/key/{chat_id}/participant_key", params=params)
 
     def send_message(self, chat_id, user_id, encrypted_message, iv_nonce,
-                     encryption_mode, padding_mode, is_file=False, file_name=None):
+                     encryption_mode, padding_mode, timestamp, is_file=False, file_name=None):
         data = {
             "chat_id": chat_id,
             "user_id": user_id,
@@ -72,6 +80,7 @@ class ApiClient:
             "encryption_mode": encryption_mode,
             "padding_mode": padding_mode,
             "is_file": is_file,
-            "file_name": file_name if is_file else None
+            "file_name": file_name if is_file else None,
+            "timestamp": timestamp
         }
         return self._request("post", "/message/send", json=data)

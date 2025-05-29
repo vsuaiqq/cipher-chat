@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
-from typing import Optional
+from typing import Optional, Callable
 import os
+import time
 
 from crypto.base.modes import PaddingMode, CipherMode
 
@@ -85,7 +86,7 @@ class SymmetricCipher(ABC):
             raise ValueError(f"Unknown padding mode: {mode}")
     
     def encrypt(self, data: bytes, mode: CipherMode = CipherMode.ECB, 
-                iv: Optional[bytes] = None, padding: PaddingMode = PaddingMode.PKCS7) -> bytes:
+                iv: Optional[bytes] = None, padding: PaddingMode = PaddingMode.PKCS7, progress_callback: Optional[Callable[[int], None]] = None) -> bytes:
         if len(data) == 0:
             padded_data = self._pad_data(data, padding)
         else:
@@ -101,11 +102,22 @@ class SymmetricCipher(ABC):
                 result = bytearray(iv)
         else:
             result = bytearray()
+
+        total_blocks = len(padded_data) // self.BLOCK_SIZE
+        last_progress = -1
         
         if mode == CipherMode.ECB:
             for i in range(0, len(padded_data), self.BLOCK_SIZE):
                 block = padded_data[i:i+self.BLOCK_SIZE]
                 result.extend(self.encrypt_block(block))
+
+                if progress_callback:
+                    block_num = i // self.BLOCK_SIZE + 1
+                    progress = int(block_num / total_blocks * 100)
+
+                    if progress != last_progress:
+                        progress_callback(progress)
+                        last_progress = progress
         
         elif mode == CipherMode.CBC:
             prev_block = iv
@@ -118,6 +130,14 @@ class SymmetricCipher(ABC):
                 encrypted_block = self.encrypt_block(bytes(xored_block))
                 result.extend(encrypted_block)
                 prev_block = encrypted_block
+
+                if progress_callback:
+                    block_num = i // self.BLOCK_SIZE + 1
+                    progress = int(block_num / total_blocks * 100)
+
+                    if progress != last_progress:
+                        progress_callback(progress)
+                        last_progress = progress
         
         elif mode == CipherMode.PCBC:
             prev_block = iv
@@ -134,6 +154,14 @@ class SymmetricCipher(ABC):
                 for j in range(self.BLOCK_SIZE):
                     next_prev[j] = block[j] ^ encrypted_block[j]
                 prev_block = bytes(next_prev)
+
+                if progress_callback:
+                    block_num = i // self.BLOCK_SIZE + 1
+                    progress = int(block_num / total_blocks * 100)
+
+                    if progress != last_progress:
+                        progress_callback(progress)
+                        last_progress = progress
         
         elif mode == CipherMode.CFB:
             prev_block = iv
@@ -147,6 +175,14 @@ class SymmetricCipher(ABC):
                 
                 result.extend(output_block)
                 prev_block = bytes(output_block)
+
+                if progress_callback:
+                    block_num = i // self.BLOCK_SIZE + 1
+                    progress = int(block_num / total_blocks * 100)
+
+                    if progress != last_progress:
+                        progress_callback(progress)
+                        last_progress = progress
         
         elif mode == CipherMode.OFB:
             register = iv
@@ -159,6 +195,14 @@ class SymmetricCipher(ABC):
                     output_block[j] = block[j] ^ register[j]
                 
                 result.extend(output_block)
+
+                if progress_callback:
+                    block_num = i // self.BLOCK_SIZE + 1
+                    progress = int(block_num / total_blocks * 100)
+
+                    if progress != last_progress:
+                        progress_callback(progress)
+                        last_progress = progress
         
         elif mode == CipherMode.CTR:
             counter = int.from_bytes(iv, byteorder='big')
@@ -174,6 +218,14 @@ class SymmetricCipher(ABC):
                 
                 result.extend(output_block)
                 counter += 1
+
+                if progress_callback:
+                    block_num = i // self.BLOCK_SIZE + 1
+                    progress = int(block_num / total_blocks * 100)
+
+                    if progress != last_progress:
+                        progress_callback(progress)
+                        last_progress = progress
         
         elif mode == CipherMode.RANDOM_DELTA:
             delta = iv
@@ -187,6 +239,14 @@ class SymmetricCipher(ABC):
                 result.extend(encrypted_block)
                 
                 delta = self.encrypt_block(delta)
+
+                if progress_callback:
+                    block_num = i // self.BLOCK_SIZE + 1
+                    progress = int(block_num / total_blocks * 100)
+
+                    if progress != last_progress:
+                        progress_callback(progress)
+                        last_progress = progress
         
         else:
             raise ValueError(f"Unknown cypher mode: {mode}")
@@ -194,7 +254,7 @@ class SymmetricCipher(ABC):
         return bytes(result)
     
     def decrypt(self, data: bytes, mode: CipherMode = CipherMode.ECB, 
-                iv: Optional[bytes] = None, padding: PaddingMode = PaddingMode.PKCS7) -> bytes:
+                iv: Optional[bytes] = None, padding: PaddingMode = PaddingMode.PKCS7, progress_callback: Optional[Callable[[int], None]] = None) -> bytes:
         if len(data) == 0:
             return b''
             
@@ -206,11 +266,21 @@ class SymmetricCipher(ABC):
             data = data[self.BLOCK_SIZE:]
         
         result = bytearray()
+        total_blocks = len(data) // self.BLOCK_SIZE
+        last_progress = -1
         
         if mode == CipherMode.ECB:
             for i in range(0, len(data), self.BLOCK_SIZE):
                 block = data[i:i+self.BLOCK_SIZE]
                 result.extend(self.decrypt_block(block))
+
+                if progress_callback:
+                    block_num = i // self.BLOCK_SIZE + 1
+                    progress = int(block_num / total_blocks * 100)
+
+                    if progress != last_progress:
+                        progress_callback(progress)
+                        last_progress = progress
         
         elif mode == CipherMode.CBC:
             prev_block = iv
@@ -224,6 +294,14 @@ class SymmetricCipher(ABC):
                 
                 result.extend(output_block)
                 prev_block = block
+
+                if progress_callback:
+                    block_num = i // self.BLOCK_SIZE + 1
+                    progress = int(block_num / total_blocks * 100)
+
+                    if progress != last_progress:
+                        progress_callback(progress)
+                        last_progress = progress
         
         elif mode == CipherMode.PCBC:
             prev_block = iv
@@ -241,6 +319,14 @@ class SymmetricCipher(ABC):
                 for j in range(self.BLOCK_SIZE):
                     next_prev[j] = output_block[j] ^ block[j]
                 prev_block = bytes(next_prev)
+
+                if progress_callback:
+                    block_num = i // self.BLOCK_SIZE + 1
+                    progress = int(block_num / total_blocks * 100)
+
+                    if progress != last_progress:
+                        progress_callback(progress)
+                        last_progress = progress
         
         elif mode == CipherMode.CFB:
             prev_block = iv
@@ -254,6 +340,14 @@ class SymmetricCipher(ABC):
                 
                 result.extend(output_block)
                 prev_block = block
+
+                if progress_callback:
+                    block_num = i // self.BLOCK_SIZE + 1
+                    progress = int(block_num / total_blocks * 100)
+
+                    if progress != last_progress:
+                        progress_callback(progress)
+                        last_progress = progress
         
         elif mode == CipherMode.OFB:
             register = iv
@@ -266,6 +360,14 @@ class SymmetricCipher(ABC):
                     output_block[j] = block[j] ^ register[j]
                 
                 result.extend(output_block)
+
+                if progress_callback:
+                    block_num = i // self.BLOCK_SIZE + 1
+                    progress = int(block_num / total_blocks * 100)
+
+                    if progress != last_progress:
+                        progress_callback(progress)
+                        last_progress = progress
         
         elif mode == CipherMode.CTR:
             counter = int.from_bytes(iv, byteorder='big')
@@ -281,6 +383,14 @@ class SymmetricCipher(ABC):
                 
                 result.extend(output_block)
                 counter += 1
+
+                if progress_callback:
+                    block_num = i // self.BLOCK_SIZE + 1
+                    progress = int(block_num / total_blocks * 100)
+
+                    if progress != last_progress:
+                        progress_callback(progress)
+                        last_progress = progress
         
         elif mode == CipherMode.RANDOM_DELTA:
             delta = iv
@@ -295,6 +405,14 @@ class SymmetricCipher(ABC):
                 result.extend(output_block)
                 
                 delta = self.encrypt_block(delta)
+
+                if progress_callback:
+                    block_num = i // self.BLOCK_SIZE + 1
+                    progress = int(block_num / total_blocks * 100)
+
+                    if progress != last_progress:
+                        progress_callback(progress)
+                        last_progress = progress
         
         else:
             raise ValueError(f"Unknown cypher mode: {mode}")

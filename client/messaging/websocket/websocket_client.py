@@ -133,3 +133,6 @@ class WebSocketClient(QThread):
                 logger.info(f"WebSocket close() called for chat {self.chat_id}.")
             except Exception as e:
                 logger.error(f"Error during WebSocket close for {self.chat_id}: {e}")
+        
+        self.quit()
+        self.wait()

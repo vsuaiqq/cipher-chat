@@ -1,8 +1,7 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, delete
 
-from db.models.chat import Chat, Participant, ChatStatus
-
+from db.models.chat import Chat, Participant, ChatStatus, User
 
 class ChatRepository:
     def __init__(self, session: AsyncSession):
@@ -73,3 +72,14 @@ class ChatRepository:
             return
         await self._session.delete(chat)
         await self._session.commit()
+
+    async def get_user_by_username(self, username: str) -> User | None:
+        result = await self._session.execute(
+            select(User).where(User.username == username)
+        )
+        return result.scalar_one_or_none()
+
+    async def create_user(self, user: User):
+        self._session.add(user)
+        await self._session.commit()
+        await self._session.refresh(user)

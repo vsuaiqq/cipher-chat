@@ -8,17 +8,17 @@ from pathlib import Path
 from typing import Dict, Optional
 from datetime import datetime
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
-                             QHBoxLayout, QPushButton, QLabel, QTabWidget,
+                             QHBoxLayout, QPushButton, QLabel, QTabWidget, QTabBar,
                              QFileDialog, QListWidget, QMessageBox, QSplitter,
-                             QDialog, QMenu)
-from PyQt5.QtCore import Qt, pyqtSlot, QTimer
-from PyQt5.QtGui import QIcon
+                             QDialog, QMenu, QStatusBar)
+from PyQt5.QtCore import Qt, pyqtSlot, QTimer, QThread
+from PyQt5.QtGui import QIcon, QGuiApplication
+from PyQt5.QtWidgets import QPushButton, QStyle
 
 from messaging.kafka.consumer import KafkaEventConsumer
 from messaging.websocket.websocket_client import WebSocketClient
 from crypto.diffie_hellman.diffie_hellman import DiffieHellman
 from crypto.base.key import derive_cipher_key_16
-from crypto.base.modes import PaddingMode, CipherMode
 from views.dialogs.create_chat import CreateChatDialog
 from views.dialogs.join_chat import JoinChatDialog
 from views.widgets.chat_tab import ChatTab
@@ -27,6 +27,7 @@ from services.database_manager import DatabaseManager
 from utils.cryptography_manager import CryptographyManager
 from utils.workers.decryption_worker import DecryptionWorker
 from utils.workers.encryption_worker import EncryptionWorker
+from utils.workers.kafka_worker import KafkaWorker
 from utils.constants import EncryptionAlgorithm
 
 logging.basicConfig(level=logging.INFO,
@@ -35,28 +36,35 @@ logger = logging.getLogger("SecureChat")
 
 class MainWindow(QMainWindow):
 
-    def __init__(self):
+    def __init__(self, user_id, api_client: ApiClient, db_manager: DatabaseManager, on_logout = None):
         super().__init__()
-        self.setWindowTitle("Secure Chat Client")
+        self.setWindowTitle("ShadowTalk")
         self.resize(800, 600)
-        self.setWindowIcon(QIcon("secure_chat_icon.png"))
 
-        self.user_id = str(uuid.uuid4())
+        self.user_id = user_id
         logger.info(f"Client User ID: {self.user_id}")
         self.current_chat_id = None
+        self.on_logout = on_logout
 
         api_base_url = os.environ.get("CHAT_API_URL", "http://localhost:8000")
         ws_base_url = os.environ.get("CHAT_WS_URL", "ws://localhost:8000")
 
-        self.api_client = ApiClient(base_url=api_base_url)
+        self.api_client = api_client
         self.ws_client = WebSocketClient(base_url=ws_base_url, parent=self)
-        self.kafka_consumer = KafkaEventConsumer(
-            bootstrap_servers=f"{'localhost'}:{'29092'}",
-            topics=['chat_messages'],
-            callback=self.kafka_producer_callback
+        self.kafka_thread = QThread()
+        self.kafka_worker = KafkaWorker(
+            kafka_consumer=KafkaEventConsumer(
+                bootstrap_servers="localhost:29092",
+                topics=["chat_messages"]
+            )
         )
+
+        self.kafka_worker.moveToThread(self.kafka_thread)
+        self.kafka_thread.started.connect(self.kafka_worker.start)
+        self.kafka_worker.message_received.connect(self.kafka_producer_callback)
+        self.kafka_thread.start()
         self.crypto_manager = CryptographyManager()
-        self.db_manager = DatabaseManager()
+        self.db_manager = db_manager
 
         self.encryption_worker: Optional[EncryptionWorker] = None
         self.decryption_worker: Optional[DecryptionWorker] = None
@@ -71,13 +79,25 @@ class MainWindow(QMainWindow):
 
         QTimer.singleShot(0, self.run_async_init)
 
-        self.statusBar().showMessage("Ready. Your User ID: " + self.user_id)
+        self.status_bar = QStatusBar()
+        self.setStatusBar(self.status_bar)
+
+        self.user_id_label = QLabel(f"Your User ID: {self.user_id}")
+        self.user_id_label.setCursor(Qt.PointingHandCursor)  # курсор как у ссылки
+        self.user_id_label.setToolTip("Click to copy your User ID")
+        self.user_id_label.mousePressEvent = self.copy_user_id_to_clipboard  # обработчик клика
+
+        self.status_bar.addPermanentWidget(self.user_id_label)
+
+    
+    def copy_user_id_to_clipboard(self, event):
+        QGuiApplication.clipboard().setText(self.user_id)
+        self.statusBar().showMessage("User ID copied to clipboard", 2000)
     
     def run_async_init(self):
         asyncio.create_task(self.async_init())
 
     async def async_init(self):
-        await self.kafka_consumer.start()
         self.connect_ws_signals()
         self.load_chats()
     
@@ -86,8 +106,6 @@ class MainWindow(QMainWindow):
         msg_data = data.get("data", {})
         recipient_id = msg_data.get("recipient")
         chat_id = msg_data.get("chat_id")
-
-        print('\n\n', data, '\n\n')
 
         if recipient_id != self.user_id:
             return
@@ -124,6 +142,10 @@ class MainWindow(QMainWindow):
         left_layout.addWidget(self.chats_list)
         left_layout.addLayout(chat_buttons_layout)
 
+        self.logout_button = QPushButton("Logout")
+        self.logout_button.clicked.connect(self.logout)
+        left_layout.addWidget(self.logout_button)
+
         self.chat_tabs = QTabWidget()
         self.chat_tabs.setTabsClosable(True)
         self.chat_tabs.tabCloseRequested.connect(self.close_chat_tab)
@@ -142,6 +164,18 @@ class MainWindow(QMainWindow):
 
         main_layout.addWidget(splitter)
         self.setLayout(main_layout)
+    
+    def logout(self):
+        reply = QMessageBox.question(
+            self,
+            "Confirm Logout",
+            "Are you sure you want to log out?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No
+        )
+        if reply == QMessageBox.Yes:
+            if self.on_logout:
+               self.on_logout()
 
     def connect_ws_signals(self):
         self.ws_client.connected.connect(self.on_ws_connected)
@@ -227,34 +261,7 @@ class MainWindow(QMainWindow):
         
         if not chat_info:
             logger.error(f"Cannot open tab: Chat info not found in DB for {chat_id}")
-            try:
-                response = self.api_client.join_chat(chat_id, self.user_id)
-                algorithm = EncryptionAlgorithm[response.get("algorithm", "AES")]
-                mode = CipherMode.CBC
-                padding = PaddingMode.PKCS7
-                
-                created_at = datetime.now().isoformat()
-                self.db_manager.save_chat(
-                    chat_id, algorithm, mode, padding, created_at,
-                    "active", is_creator=False
-                )
-                
-                chat_info = {
-                    "chat_id": chat_id,
-                    "algorithm": algorithm,
-                    "mode": mode,
-                    "padding": padding,
-                    "created_at": created_at,
-                    "status": "active",
-                    "is_creator": False
-                }
-                
-                self.add_chat_to_list(chat_id, algorithm.name, "active")
-                
-            except Exception as e:
-                QMessageBox.warning(self, "Error", 
-                    f"Chat information not found locally and could not be loaded from server: {e}")
-                return
+            return
 
         chat_widget = ChatTab(chat_id, self.user_id, parent=self)
         
@@ -284,10 +291,12 @@ class MainWindow(QMainWindow):
     def load_chat_history(self, chat_id: str, chat_widget: ChatTab):
         logger.info(f"Loading message history for chat {chat_id}")
         messages = self.db_manager.get_messages(chat_id)
-        chat_widget.messages_area.clear()
+        #chat_widget.messages_area.clear()
         if not messages:
             chat_widget.append_system_message("No messages yet.")
             return
+        
+        messages = sorted(messages, key=lambda msg: msg['timestamp'])
 
         for msg in messages:
             is_own = msg['sender'] == self.user_id
@@ -298,7 +307,8 @@ class MainWindow(QMainWindow):
                 is_own=is_own,
                 is_file=msg['is_file'],
                 file_name=msg['file_name'],
-                file_path=msg['file_path']
+                file_path=None,
+                file_bytes=msg['file_bytes']
             )
         logger.info(f"Loaded {len(messages)} messages for chat {chat_id}")
 
@@ -663,21 +673,33 @@ class MainWindow(QMainWindow):
             return
 
         options = QFileDialog.Options()
-        file_path_str, _ = QFileDialog.getOpenFileName(self, "Select File to Send", "",
-                                                       "All Files (*);;Text Files (*.txt);;Images (*.png *.jpg *.jpeg *.gif)",
-                                                       options=options)
+        file_path_str, _ = QFileDialog.getOpenFileName(
+            self, "Select File to Send", "",
+            "All Files (*);;Text Files (*.txt);;Images (*.png *.jpg *.jpeg *.gif)",
+            options=options
+        )
+
         if file_path_str:
             file_path = Path(file_path_str)
             if file_path.exists() and file_path.is_file():
                 file_size = file_path.stat().st_size
-                max_size = 50 * 1024 * 1024
+                max_size = 10 * 1024 * 1024  # 10 MB
+
+                if file_size == 0:
+                    QMessageBox.warning(self, "File Empty", "Cannot send an empty file.")
+                    return
+
                 if file_size > max_size:
-                    QMessageBox.warning(self, "File Too Large", f"File size ({file_size/1024/1024:.1f} MB) exceeds the limit of {max_size/1024/1024:.0f} MB.")
+                    QMessageBox.warning(
+                        self, "File Too Large",
+                        f"File size ({file_size / 1024 / 1024:.1f} MB) exceeds the limit of {max_size / 1024 / 1024:.0f} MB."
+                    )
                     return
 
                 self.send_file(file_path)
             else:
                 QMessageBox.warning(self, "File Error", "Selected path is not a valid file.")
+
 
     def send_file(self, file_path: Path):
         current_tab = self.get_current_chat_tab()
@@ -752,6 +774,7 @@ class MainWindow(QMainWindow):
         current_tab.show_progress("Sending...")
 
         try:
+            timestamp = datetime.now().isoformat()
             response = self.api_client.send_message(
                 chat_id=chat_id,
                 user_id=self.user_id,
@@ -759,20 +782,26 @@ class MainWindow(QMainWindow):
                 iv_nonce=iv_base64,
                 encryption_mode="CBC",
                 padding_mode="PKCS7",
+                timestamp=timestamp,
                 is_file=is_file,
                 file_name=file_name
             )
             message_id = response.get("message_id")
-            timestamp = response.get("timestamp", datetime.now().isoformat())
+            
             logger.info(f"Message/File sent successfully to {chat_id}. Message ID: {message_id}")
 
             if is_file:
-                current_tab.append_message(self.user_id, "", timestamp, is_own=True, is_file=True, file_name=file_name)
+                current_tab.append_message(
+                    self.user_id, '', timestamp, is_own=True,
+                    is_file=True, file_name=file_name, file_path=None,
+                    file_bytes=self.encryption_worker.data
+                )
                 self.db_manager.save_message(
                     message_id, chat_id, self.user_id, timestamp,
                     encrypted_base64, f"File: {file_name}",
                     iv_base64, "CBC", "PKCS7",
-                    is_file=True, file_name=file_name, file_path=None
+                    is_file=True, file_name=file_name, file_path=None,
+                    file_bytes=self.encryption_worker.data
                 )
             else:
                 original_text = self.encryption_worker.data.decode('utf-8') if self.encryption_worker else "[Original text not available]"
@@ -873,19 +902,30 @@ class MainWindow(QMainWindow):
         self.decryption_worker.finished.connect(self.on_worker_finished)
 
         self.decryption_worker.start()
+    
+    def ask_user_save_path(self, suggested_path: Path, file_name: str) -> Optional[Path]:
+        options = QFileDialog.Options()
+        save_path_str, _ = QFileDialog.getSaveFileName(
+            self,
+            f"Save Received File '{file_name}'?",
+            str(suggested_path),
+            f"Files (*{suggested_path.suffix});;All Files (*)",
+            options=options
+        )
+        return Path(save_path_str) if save_path_str else None
 
     @pyqtSlot(dict)
     def handle_incoming_file(self, msg_data: dict):
-        print('\n\n', msg_data, '\n\n')
         chat_id = msg_data.get("chat_id")
+        chat_data = self.db_manager.get_chat_encryption_params(chat_id)
         sender = msg_data.get("sender")
+        file_name = msg_data.get("file_name", "unknown_file")
         encrypted_file_b64 = msg_data.get("encrypted_message")
         iv_b64 = msg_data.get("iv_nonce")
         timestamp = msg_data.get("timestamp", datetime.now().isoformat())
         message_id = msg_data.get("message_id", str(uuid.uuid4()))
-        file_name = msg_data.get("file_name", "unknown_file")
-        encryption_mode = msg_data.get("encryption_mode", "CBC")
-        padding_mode = msg_data.get("padding_mode", "PKCS7")
+        encryption_mode = chat_data['mode']
+        padding_mode = chat_data['padding']
 
         logger.info(f"Received encrypted file '{file_name}' ({message_id}) from {sender} in chat {chat_id}")
 
@@ -911,29 +951,6 @@ class MainWindow(QMainWindow):
         download_dir = Path.home() / "Downloads" / "SecureChat"
         download_dir.mkdir(parents=True, exist_ok=True)
 
-        safe_filename = "".join(c for c in file_name if c.isalnum() or c in ('.', '_', '-')).strip()
-        if not safe_filename: safe_filename = "downloaded_file"
-        save_path_default = download_dir / safe_filename
-
-        options = QFileDialog.Options()
-        save_path_str, _ = QFileDialog.getSaveFileName(self, f"Save Received File '{file_name}'?",
-                                                       str(save_path_default),
-                                                       f"Files (*{Path(safe_filename).suffix});;All Files (*)",
-                                                       options=options)
-
-        if not save_path_str:
-            logger.info(f"User cancelled saving file '{file_name}' ({message_id}).")
-            self.db_manager.save_message(
-                message_id, chat_id, sender, timestamp,
-                encrypted_file_b64, f"[File: {file_name} - Not saved]", iv_b64,
-                encryption_mode, padding_mode, is_file=True, file_name=file_name, file_path=None
-            )
-            if target_tab:
-                target_tab.append_message(sender, "", timestamp, is_own=False, is_file=True, file_name=file_name, file_path=None) # Show it wasn't saved
-            return
-
-        save_path = Path(save_path_str)
-
         if target_tab:
             target_tab.show_progress(f"Decrypting {file_name}...")
 
@@ -944,21 +961,25 @@ class MainWindow(QMainWindow):
             "timestamp": timestamp,
             "encrypted_message_b64": encrypted_file_b64,
             "iv_b64": iv_b64,
-            "encryption_mode": encryption_mode,
-            "padding_mode": padding_mode,
+            "encryption_mode": encryption_mode.name,
+            "padding_mode": padding_mode.name,
             "is_file": True,
             "file_name": file_name,
-            "save_path": save_path
+            "save_path": None
         }
+
+        chat_data = self.db_manager.get_chat_encryption_params(chat_id)
 
         self.decryption_worker = DecryptionWorker(
             self.crypto_manager,
-            aes_key,
-            encrypted_file_b64,
-            iv_b64,
-            encryption_mode=encryption_mode,
+            algorithm=chat_data['algorithm'],
+            key=aes_key,
+            encrypted_data_b64=encrypted_file_b64,
+            iv_b64=iv_b64,
+            mode=encryption_mode,
             padding_mode=padding_mode
         )
+
         self.decryption_worker.result.connect(
             lambda decrypted_bytes: self.on_decryption_complete(decrypted_bytes, decryption_context)
         )
@@ -1014,10 +1035,10 @@ class MainWindow(QMainWindow):
         decrypted_text = None
         file_save_path = None
 
-        try:
+        if not context.get("is_file", False):
             decrypted_text = decrypted_bytes.decode('utf-8')
             is_binary = False
-        except UnicodeDecodeError:
+        else:
             is_binary = True
             decrypted_text = f"[Binary data, size: {len(decrypted_bytes)} bytes]"
             
@@ -1027,6 +1048,7 @@ class MainWindow(QMainWindow):
                     try:
                         with open(save_path, "wb") as f:
                             f.write(decrypted_bytes)
+                        print('\n SAVE PATH', save_path, '\n\n')
                         file_save_path = str(save_path)
                         decrypted_text = f"[File saved to: {file_save_path}]"
                     except IOError as e:
@@ -1037,10 +1059,16 @@ class MainWindow(QMainWindow):
             target_tab.hide_progress()
             is_own = context["sender"] == self.user_id
             if context.get("is_file", False):
-                target_tab.append_message(
-                    context["sender"], "", context["timestamp"], is_own=is_own,
-                    is_file=True, file_name=context.get("file_name"), file_path=file_save_path
-                )
+                decrypted_text = f"[Binary data, size: {len(decrypted_bytes)} bytes]"
+                file_save_path = None  # Не сохраняем сразу
+
+                if target_tab:
+                    is_own = context["sender"] == self.user_id
+                    target_tab.append_message(
+                        context["sender"], decrypted_text, context["timestamp"], is_own=is_own,
+                        is_file=True, file_name=context.get("file_name"), file_path=None,
+                        file_bytes=decrypted_bytes  # передаём байты
+                    )
             else:
                 target_tab.append_message(
                     context["sender"], decrypted_text, context["timestamp"], is_own=is_own
@@ -1054,7 +1082,8 @@ class MainWindow(QMainWindow):
             context["encryption_mode"], context["padding_mode"],
             is_file=context.get("is_file", False),
             file_name=context.get("file_name"),
-            file_path=file_save_path
+            file_path=file_save_path,
+            file_bytes=decrypted_bytes
         )
 
     def find_chat_tab(self, chat_id: str) -> Optional[ChatTab]:
@@ -1355,8 +1384,6 @@ class MainWindow(QMainWindow):
             self.decryption_worker.wait(500)
 
         self.db_manager.close_db()
-
-        self.db_manager.delete_db_file()
 
         logger.info("Cleanup finished. Exiting application.")
         event.accept()

@@ -3,3 +3,5 @@
 *.md
 
 .env
+
+local_data

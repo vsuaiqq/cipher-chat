@@ -1,4 +1,3 @@
-import time
 import logging
 import base64
 from PyQt5.QtCore import QThread, pyqtSignal
@@ -34,31 +33,24 @@ class EncryptionWorker(QThread):
         try:
             if not isinstance(self.data, bytes):
                 raise TypeError("Data to encrypt must be bytes")
-
-            for progress in range(0, 101, 10):
+            
+            def report_progress(percent):
                 if self._cancelled:
-                    self.error.emit("Encryption cancelled")
-                    return
-                
-                self.progress.emit(progress)
-                time.sleep(0.05)
+                    raise Exception("cancelled")
+                self.progress.emit(percent)
 
             ciphertext, iv = self.crypto_manager.encrypt(
                 algorithm=self.algorithm,
                 key=self.key,
                 plaintext=self.data,
                 mode=self.mode,
-                padding_mode=self.padding_mode
+                padding_mode=self.padding_mode,
+                progress_callback=report_progress
             )
-
-            if self._cancelled:
-                self.error.emit("Encryption cancelled")
-                return
 
             encrypted_base64 = base64.b64encode(ciphertext).decode('utf-8')
             iv_base64 = base64.b64encode(iv).decode('utf-8')
             
-            self.progress.emit(100)
             self.result.emit((encrypted_base64, iv_base64))
 
         except Exception as e:

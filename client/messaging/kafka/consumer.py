@@ -3,10 +3,9 @@ import json
 from aiokafka import AIOKafkaConsumer
 
 class KafkaEventConsumer:
-    def __init__(self, bootstrap_servers: str, topics: list, callback):
+    def __init__(self, bootstrap_servers: str, topics: list):
         self.topics = topics
         self.bootstrap_servers = bootstrap_servers
-        self.callback = callback
         self._consumer: AIOKafkaConsumer | None = None
 
     async def start(self):
@@ -14,19 +13,27 @@ class KafkaEventConsumer:
             *self.topics,
             bootstrap_servers=self.bootstrap_servers,
             value_deserializer=lambda m: json.loads(m.decode('utf-8')),
-            auto_offset_reset='latest'
+            auto_offset_reset='latest',
+            enable_auto_commit=True
         )
         await self._consumer.start()
-        asyncio.create_task(self.consume_loop())
-    
+
     async def stop(self):
         if self._consumer:
             await self._consumer.stop()
 
-    async def consume_loop(self):
-        async for msg in self._consumer:
-            data = msg.value
-            try:
-                self.callback(data)
-            except Exception as e:
-                raise e
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if self._consumer is None:
+            raise StopAsyncIteration
+
+        try:
+            msg = await self._consumer.getone()
+            return msg
+        except asyncio.CancelledError:
+            raise StopAsyncIteration
+        except Exception as e:
+            print(f"Kafka consumer error: {e}")
+            raise StopAsyncIteration

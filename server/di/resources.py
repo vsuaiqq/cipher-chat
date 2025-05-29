@@ -10,6 +10,7 @@ from services.chat_service import ChatService
 from services.message_service import MessageService
 from services.key_service import KeyService
 from services.websocket_service import WebsocketService
+from services.auth_service import AuthService
 
 def init_repositories(session: AsyncSession) -> Repositories:
     chat = ChatRepository(session)
@@ -41,9 +42,12 @@ def init_services(chat_repository: ChatRepository, producer: KafkaEventProducer,
     
     websocket = WebsocketService(chat_repository, connection_manager)
 
+    auth = AuthService(chat_repository)
+
     return Services(
         chat=chat,
         message=message,
         key=key,
-        websocket=websocket
+        websocket=websocket,
+        auth=auth
     )

@@ -1,5 +1,4 @@
 from fastapi import HTTPException, status
-from datetime import datetime
 from uuid import uuid4
 
 from db.models.chat import ChatStatus
@@ -44,7 +43,7 @@ class MessageService:
             "iv_nonce": data.iv_nonce,
             "is_file": data.is_file,
             "file_name": data.file_name,
-            "timestamp": datetime.utcnow().isoformat()
+            "timestamp": data.timestamp.isoformat()
         }
         
         await self.producer.send_event("chat_messages", {

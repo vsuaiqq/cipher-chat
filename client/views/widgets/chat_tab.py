@@ -1,42 +1,60 @@
 import logging
+import mimetypes
+import tempfile
+import os
 from typing import Optional
 from datetime import datetime
-from pathlib import Path
 from PyQt5.QtWidgets import (QWidget, QVBoxLayout,
                              QHBoxLayout, QPushButton,
                              QTextEdit, QProgressBar,
-                             QMessageBox)
-from PyQt5.QtCore import Qt, pyqtSignal, QUrl
-from PyQt5.QtGui import QIcon, QTextCursor
+                             QMessageBox, QLabel, QFileDialog, QStyle, QScrollArea,
+                             QSlider, QToolButton, QSizePolicy,
+                             QGraphicsView, QGraphicsScene)
+from PyQt5.QtCore import Qt, pyqtSignal, QUrl, QSizeF
+from PyQt5.QtGui import QPixmap, QImage, QFontMetrics
+from PyQt5.QtMultimedia import QMediaPlayer, QMediaContent
+from PyQt5.QtMultimediaWidgets import QGraphicsVideoItem
+
+from views.dialogs.image_preview import ImagePreviewDialog
+from views.dialogs.gif_preview import GifPreviewDialog
+from views.dialogs.text_preview import TextPreviewDialog
+from views.dialogs.markdown_preview import MarkdownPreviewDialog
+from views.labels.clickable_image import ClickableImage
+from views.labels.clickable_label import ClickableLabel
+from views.labels.clickable_gif import ClickableGifLabel
 
 logging.basicConfig(level=logging.INFO,
                     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
-logger = logging.getLogger("SecureChat")
+logger = logging.getLogger(__name__)
 
 class ChatTab(QWidget):
 
     send_message_requested = pyqtSignal(str)
     attach_file_requested = pyqtSignal()
     cancel_operation_requested = pyqtSignal()
+    invite_user_requested = pyqtSignal(str)
 
     def __init__(self, chat_id, user_id, parent=None):
         super().__init__(parent)
         self.chat_id = chat_id
         self.user_id = user_id
-        self.init_ui()
         self.is_encryption_ready = False
+        self.init_ui()
 
     def init_ui(self):
-        layout = QVBoxLayout(self)
+        main_layout = QVBoxLayout(self)
 
-        self.messages_area = QTextEdit()
-        self.messages_area.setReadOnly(True)
-        self.messages_area.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.messages_area.customContextMenuRequested.connect(self.show_message_context_menu)
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_content = QWidget()
+        self.messages_layout = QVBoxLayout(self.scroll_content)
+        self.messages_layout.addStretch(1)
+        self.scroll_area.setWidget(self.scroll_content)
 
         input_container = QWidget()
+        input_container.setMaximumHeight(140)
         input_layout = QHBoxLayout(input_container)
-        input_layout.setContentsMargins(0,0,0,0)
+        input_layout.setContentsMargins(0, 0, 0, 0)
 
         self.message_input = QTextEdit()
         self.message_input.setMaximumHeight(80)
@@ -44,7 +62,7 @@ class ChatTab(QWidget):
         self.message_input.installEventFilter(self)
 
         self.attach_button = QPushButton()
-        self.attach_button.setIcon(QIcon.fromTheme("document-open", QIcon("attach.png")))
+        self.attach_button.setIcon(self.style().standardIcon(QStyle.SP_FileIcon))
         self.attach_button.setToolTip("Attach File")
         self.attach_button.setFixedSize(35, 35)
         self.attach_button.clicked.connect(self.attach_file_requested.emit)
@@ -61,33 +79,34 @@ class ChatTab(QWidget):
         self.progress_bar.setTextVisible(True)
         self.progress_bar.setMinimum(0)
         self.progress_bar.setMaximum(100)
-        self.progress_bar.setValue(0)
 
         self.cancel_button = QPushButton("Cancel Operation")
         self.cancel_button.setVisible(False)
         self.cancel_button.clicked.connect(self.cancel_operation_requested.emit)
 
-        layout.addWidget(self.messages_area)
-        layout.addWidget(input_container)
-        layout.addWidget(self.progress_bar)
-        layout.addWidget(self.cancel_button)
+        main_layout.addWidget(self.scroll_area)
+        main_layout.addWidget(input_container)
+        main_layout.addWidget(self.progress_bar)
+        main_layout.addWidget(self.cancel_button)
 
-        self.setLayout(layout)
+        '''
+        if not self.is_encryption_ready:
+            self.invite_button = QPushButton("Invite User")
+            self.invite_button.clicked.connect(self.open_invite_dialog)
+            main_layout.addWidget(self.invite_button)
+        '''
+
         self.set_send_button_state(False)
 
     def eventFilter(self, source, event):
         if source is self.message_input and event.type() == event.KeyPress:
-            if event.key() == Qt.Key_Return or event.key() == Qt.Key_Enter:
+            if event.key() in (Qt.Key_Return, Qt.Key_Enter):
                 if event.modifiers() == Qt.ShiftModifier:
                     return super().eventFilter(source, event)
                 else:
                     self.on_send_clicked()
                     return True
         return super().eventFilter(source, event)
-
-    def show_message_context_menu(self, position):
-        menu = self.messages_area.createStandardContextMenu()
-        menu.exec_(self.messages_area.mapToGlobal(position))
 
     def on_send_clicked(self):
         if not self.is_encryption_ready:
@@ -104,17 +123,12 @@ class ChatTab(QWidget):
         self.is_encryption_ready = enabled
         self.send_button.setEnabled(enabled)
         self.attach_button.setEnabled(enabled)
-        if enabled:
-            self.send_button.setToolTip("Press Enter to send, Shift+Enter for newline")
-            self.attach_button.setToolTip("Attach File")
-            self.message_input.setPlaceholderText("Enter message...")
-        else:
-            tooltip_text = "Waiting for the other participant to join and establish encryption..."
-            self.send_button.setToolTip(tooltip_text)
-            self.attach_button.setToolTip(tooltip_text)
-            self.message_input.setPlaceholderText(tooltip_text)
+        tooltip = "Attach File" if enabled else "Waiting for the other participant to join and establish encryption..."
+        self.attach_button.setToolTip(tooltip)
+        self.send_button.setToolTip("Press Enter to send, Shift+Enter for newline" if enabled else tooltip)
+        self.message_input.setPlaceholderText("Enter message..." if enabled else tooltip)
 
-    def append_message(self, sender: str, text: str, timestamp: str, is_own: bool, is_file: bool = False, file_name: Optional[str] = None, file_path: Optional[str] = None):
+    def append_message(self, sender: str, text: str, timestamp: str, is_own: bool, is_file: bool = False, file_name: Optional[str] = None, file_path: Optional[str] = None, file_bytes: Optional[bytes] = None):
         try:
             dt_obj = datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
             formatted_time = dt_obj.strftime('%H:%M:%S')
@@ -123,45 +137,349 @@ class ChatTab(QWidget):
 
         sender_display = "You" if is_own else f"User_{sender[:6]}..."
 
-        alignment = "right" if is_own else "left"
-        color = "green" if is_own else "orange"
-
-        if is_file:
-            if file_path and Path(file_path).exists():
-                file_url = QUrl.fromLocalFile(file_path).toString()
-                file_display = f'<a href="{file_url}">Download/Open: {file_name}</a>'
-            else:
-                file_display = f'<i>File: {file_name} (click to save)</i>'
-            message_html = (
-                f'<div style="text-align:{alignment}; margin: 5px;">'
-                f'<span style="background-color:{color}; padding: 5px 10px; border-radius: 10px; display: inline-block;">'
-                f'<b>{sender_display}</b> [{formatted_time}]<br/>'
-                f'{file_display}'
-                f'</span></div>'
-            )
-
-            print('\n\n', file_display, '\n\n')
-
-            print('\n\n', message_html, '\n\n')
+        bubble = QWidget()
+        bubble.setObjectName("messageBubble")
+        
+        # Стили для баблов
+        if is_own:
+            bubble.setStyleSheet("""
+                QWidget#messageBubble {
+                    background-color: #3a3a3a;
+                    border-radius: 18px;
+                    border: 1px solid #4a4a4a;
+                }
+            """)
         else:
-            escaped_text = text.replace("<", "&lt;").replace(">", "&gt;")
-            escaped_text_html = escaped_text.replace("\n", "<br/>")
+            bubble.setStyleSheet("""
+                QWidget#messageBubble {
+                    background-color: #2a2a2a;
+                    border-radius: 18px;
+                    border: 1px solid #383838;
+                }
+            """)
 
-            message_html = (
-                f'<div style="text-align:{alignment}; margin: 5px;">'
-                f'<span style="background-color:{color}; padding: 5px 10px; border-radius: 10px; display: inline-block;">'
-                f'<b>{sender_display}</b> [{formatted_time}]<br/>'
-                f'{escaped_text_html}'
-                f'</span></div>'
-            )
+        layout = QVBoxLayout(bubble)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(8)
 
-        self.messages_area.append(message_html)
-        self.messages_area.moveCursor(QTextCursor.End)
+        # Заголовок с именем и временем
+        header = QLabel(f"<span style='color: #888888; font-size: 11px; font-weight: 500;'>{sender_display}</span> <span style='color: #666666; font-size: 10px;'>{formatted_time}</span>")
+        header.setStyleSheet("QLabel { background: transparent; }")
+        layout.addWidget(header)
+
+        def add_file_row(handle_file_row_click=None):
+            file_icon = ClickableLabel()
+            file_icon.setPixmap(self.style().standardIcon(QStyle.SP_FileIcon).pixmap(20, 20))
+            file_icon.setStyleSheet("QLabel { background: transparent; }")
+
+            if handle_file_row_click is not None:
+                file_icon.set_click_handler(lambda event: handle_file_row_click(event))
+
+            file_label = QLabel(f"<span style='color: #cccccc; font-style: italic; font-size: 13px;'>{file_name}</span>")
+            file_label.setStyleSheet("QLabel { background: transparent; }")
+            file_label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+            file_label.setMaximumWidth(220)
+            file_label.setWordWrap(False)
+            file_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+
+            metrics = QFontMetrics(file_label.font())
+            elided_text = metrics.elidedText(file_name, Qt.ElideRight, 220)
+            file_label.setText(f"<span style='color: #cccccc; font-style: italic; font-size: 13px;'>{elided_text}</span>")
+
+            file_row = QHBoxLayout()
+            file_row.setSpacing(8)
+            file_row.addWidget(file_icon)
+            file_row.addWidget(file_label)
+            file_row.setAlignment(Qt.AlignLeft)
+            
+            file_row_container = QWidget()
+            file_row_container.setStyleSheet("QWidget { background: transparent; }")
+            file_row_container.setLayout(file_row)
+
+            layout.addWidget(file_row_container)
+
+        def handle_img_file_row_click(event, pixmap):
+            if event.button() == Qt.LeftButton:
+                dialog = ImagePreviewDialog(pixmap)
+                dialog.exec_()
+        
+        def handle_gif_file_row_click(event, gif_bytes):
+            if event.button() == Qt.LeftButton:
+                dialog = GifPreviewDialog(gif_bytes)
+                dialog.exec_()
+        
+        def handle_txt_file_row_click(event, text, title):
+            if event.button() == Qt.LeftButton:
+                dialog = TextPreviewDialog(text, title)
+                dialog.exec_()
+        
+        def handle_md_file_row_click(event, text, title):
+            if event.button() == Qt.LeftButton:
+                dialog = MarkdownPreviewDialog(text, title)
+                dialog.exec_()
+
+        if is_file and file_bytes:
+            mime_type, _ = mimetypes.guess_type(file_name or "")
+            if mime_type is not None and mime_type.startswith("image") and not mime_type.endswith("gif"):
+                image = QImage.fromData(file_bytes)
+                if not image.isNull():
+                    pixmap = QPixmap.fromImage(image)
+                    add_file_row(lambda event: handle_img_file_row_click(event, pixmap))
+                    img_label = ClickableImage(pixmap)
+                    img_label.setStyleSheet("QLabel { background: transparent; border-radius: 8px; }")
+                    layout.addWidget(img_label)
+            elif mime_type is not None and mime_type.endswith("gif"):
+                add_file_row(lambda event: handle_gif_file_row_click(event, file_bytes))
+                gif_label = ClickableGifLabel(file_bytes)
+                gif_label.setStyleSheet("QLabel { background: transparent; border-radius: 8px; }")
+                layout.addWidget(gif_label)
+            elif mime_type == "text/plain":
+                text = file_bytes.decode(errors="ignore")
+                add_file_row(lambda event: handle_txt_file_row_click(event, text, file_name))
+            elif mime_type in ("text/markdown", "text/x-markdown") or (file_name or "").lower().endswith(".md"):
+                md_text = file_bytes.decode(errors="ignore")
+                add_file_row(lambda event: handle_md_file_row_click(event, md_text, file_name))
+            elif mime_type is not None and mime_type.startswith("video"):
+                suffix = os.path.splitext(file_name or '')[-1]
+                temp_video = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+                temp_video.write(file_bytes)
+                temp_video.close()
+
+                add_file_row()
+
+                scene = QGraphicsScene()
+                video_item = QGraphicsVideoItem()
+                video_item.setSize(QSizeF(380, 215))
+
+                scene.addItem(video_item)
+
+                graphics_view = QGraphicsView(scene)
+                graphics_view.setFixedSize(380, 215)
+                graphics_view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+                graphics_view.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+                graphics_view.setStyleSheet("QGraphicsView { background: transparent; border: none; border-radius: 8px; }")
+
+                layout.addWidget(graphics_view)
+
+                player = QMediaPlayer()
+                player.setVideoOutput(video_item)
+                player.setMedia(QMediaContent(QUrl.fromLocalFile(temp_video.name)))
+                player.setVolume(50)
+
+                control_panel = QWidget()
+                control_panel.setStyleSheet("QWidget { background: rgba(0, 0, 0, 0.3); border-radius: 6px; }")
+                control_layout = QHBoxLayout(control_panel)
+                control_layout.setContentsMargins(8, 6, 8, 6)
+                control_layout.setSpacing(8)
+
+                play_btn = QToolButton()
+                play_btn.setIcon(play_btn.style().standardIcon(QStyle.SP_MediaPlay))
+                play_btn.setStyleSheet("QToolButton { background: transparent; border: none; color: #cccccc; }")
+
+                def toggle_play():
+                    if player.state() == QMediaPlayer.PlayingState:
+                        player.pause()
+                    else:
+                        player.play()
+
+                play_btn.clicked.connect(toggle_play)
+
+                progress_slider = QSlider(Qt.Horizontal)
+                progress_slider.setRange(0, 0)
+                progress_slider.setStyleSheet("""
+                    QSlider::groove:horizontal {
+                        border: none;
+                        height: 4px;
+                        background: #555555;
+                        border-radius: 2px;
+                    }
+                    QSlider::handle:horizontal {
+                        background: #cccccc;
+                        border: none;
+                        width: 12px;
+                        height: 12px;
+                        border-radius: 6px;
+                        margin: -4px 0;
+                    }
+                    QSlider::sub-page:horizontal {
+                        background: #888888;
+                        border-radius: 2px;
+                    }
+                """)
+
+                def update_slider(position):
+                    progress_slider.setValue(position)
+
+                def update_duration(duration):
+                    progress_slider.setRange(0, duration)
+
+                def set_position(position):
+                    player.setPosition(position)
+
+                player.positionChanged.connect(update_slider)
+                player.durationChanged.connect(update_duration)
+                progress_slider.sliderMoved.connect(set_position)
+
+                volume_slider = QSlider(Qt.Horizontal)
+                volume_slider.setRange(0, 100)
+                volume_slider.setValue(50)
+                volume_slider.setFixedWidth(80)
+                volume_slider.setStyleSheet("""
+                    QSlider::groove:horizontal {
+                        border: none;
+                        height: 4px;
+                        background: #555555;
+                        border-radius: 2px;
+                    }
+                    QSlider::handle:horizontal {
+                        background: #cccccc;
+                        border: none;
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 5px;
+                        margin: -3px 0;
+                    }
+                    QSlider::sub-page:horizontal {
+                        background: #888888;
+                        border-radius: 2px;
+                    }
+                """)
+                volume_slider.valueChanged.connect(player.setVolume)
+
+                vol_label = QLabel("Vol:")
+                vol_label.setStyleSheet("QLabel { color: #cccccc; font-size: 11px; background: transparent; }")
+
+                control_layout.addWidget(play_btn)
+                control_layout.addWidget(progress_slider)
+                control_layout.addWidget(vol_label)
+                control_layout.addWidget(volume_slider)
+
+                layout.addWidget(control_panel)
+
+                def update_icon(state):
+                    if state == QMediaPlayer.PlayingState:
+                        play_btn.setIcon(play_btn.style().standardIcon(QStyle.SP_MediaPause))
+                    else:
+                        play_btn.setIcon(play_btn.style().standardIcon(QStyle.SP_MediaPlay))
+
+                player.stateChanged.connect(update_icon)
+
+                def handle_media_status(status):
+                    if status == QMediaPlayer.EndOfMedia:
+                        player.pause()
+                        player.setPosition(0)
+                        update_icon(QMediaPlayer.PausedState)
+
+                player.mediaStatusChanged.connect(handle_media_status)
+
+                graphics_view.player = player
+                graphics_view.temp_path = temp_video.name
+
+                player.pause()
+                player.setPosition(0)
+            else:
+                add_file_row()
+
+            save_button = QPushButton("Save File")
+            save_button.setStyleSheet("""
+                QPushButton {
+                    background-color: #444444;
+                    color: #cccccc;
+                    border: 1px solid #555555;
+                    border-radius: 12px;
+                    padding: 8px 16px;
+                    font-size: 12px;
+                    font-weight: 500;
+                }
+                QPushButton:hover {
+                    background-color: #505050;
+                    border-color: #666666;
+                }
+                QPushButton:pressed {
+                    background-color: #383838;
+                }
+            """)
+            def save_file():
+                path, _ = QFileDialog.getSaveFileName(self, "Save File", file_name or "download")
+                if path:
+                    with open(path, "wb") as f:
+                        f.write(file_bytes)
+            save_button.clicked.connect(save_file)
+            layout.addWidget(save_button)
+        else:
+            message_label = QLabel()
+            message_label.setText(f"<span style='color: #eeeeee; font-size: 14px; line-height: 1.4;'>{text}</span>")
+            message_label.setStyleSheet("QLabel { background: transparent; }")
+            message_label.setWordWrap(True)
+            message_label.setMaximumWidth(280)
+            message_label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
+            message_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            layout.addWidget(message_label)
+
+        wrapper = QWidget()
+        wrapper.setStyleSheet("QWidget { background: transparent; }")
+        wrapper_layout = QHBoxLayout(wrapper)
+        wrapper_layout.setContentsMargins(20, 8, 20, 8)
+        wrapper_layout.setAlignment(Qt.AlignRight if is_own else Qt.AlignLeft)
+        
+        # Добавляем отступы для создания "хвостика" бабла
+        if is_own:
+            wrapper_layout.addStretch(1)
+            wrapper_layout.addWidget(bubble, 0)
+            wrapper_layout.addSpacing(12)
+        else:
+            wrapper_layout.addSpacing(12)
+            wrapper_layout.addWidget(bubble, 0)
+            wrapper_layout.addStretch(1)
+
+        self.messages_layout.insertWidget(self.messages_layout.count() - 1, wrapper)
+        self.scroll_area.verticalScrollBar().setValue(self.scroll_area.verticalScrollBar().maximum())
 
     def append_system_message(self, text: str):
-        message_html = f'<div style="text-align:center; color: grey; margin: 5px;"><i>{text}</i></div>'
-        self.messages_area.append(message_html)
-        self.messages_area.moveCursor(QTextCursor.End)
+        label = QLabel(f"<div style='text-align:center; color: grey;'><i>{text}</i></div>")
+        label.setTextFormat(Qt.RichText)
+        label.setAlignment(Qt.AlignCenter)
+        self.messages_layout.insertWidget(self.messages_layout.count() - 1, label)
+        self.scroll_area.verticalScrollBar().setValue(self.scroll_area.verticalScrollBar().maximum())
+
+    '''
+    def open_invite_dialog(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Invite User")
+
+        layout = QVBoxLayout(dialog)
+
+        user_id_input = QLineEdit()
+        user_id_input.setPlaceholderText("Enter User ID to invite...")
+        user_id_input.setClearButtonEnabled(True)
+
+        buttons_layout = QHBoxLayout()
+        invite_btn = QPushButton("Invite")
+        invite_btn.setEnabled(False)
+        cancel_btn = QPushButton("Cancel")
+
+        buttons_layout.addWidget(cancel_btn)
+        buttons_layout.addWidget(invite_btn)
+
+        layout.addWidget(user_id_input)
+        layout.addLayout(buttons_layout)
+
+        def on_text_changed(text):
+            invite_btn.setEnabled(bool(text.strip()))
+
+        user_id_input.textChanged.connect(on_text_changed)
+
+        def on_invite():
+            user_id = user_id_input.text().strip()
+            if user_id:
+                self.invite_user_requested.emit(user_id)
+                dialog.accept()
+
+        invite_btn.clicked.connect(on_invite)
+        cancel_btn.clicked.connect(dialog.reject)
+
+        dialog.exec()
+    '''
 
     def show_progress(self, title="Processing..."):
         self.progress_bar.setFormat(f"{title} - %p%")

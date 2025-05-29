@@ -9,7 +9,9 @@ class KafkaEventProducer:
     async def start(self):
         self._producer = AIOKafkaProducer(
             bootstrap_servers=self.bootstrap_servers,
-            value_serializer=lambda v: json.dumps(v).encode("utf-8")
+            value_serializer=lambda v: json.dumps(v).encode("utf-8"),
+            max_request_size=10 * 1024 * 1024,
+            compression_type="gzip"
         )
         await self._producer.start()
 

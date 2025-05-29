@@ -9,14 +9,14 @@ from di.resources import (
 )
 from db.session import get_session
 
-
 class Container(containers.DeclarativeContainer):
     wiring_config = containers.WiringConfiguration(
         modules=[
             "api.v1.routes.chat",
             "api.v1.routes.key",
             "api.v1.routes.message",
-            "api.v1.routes.ws"
+            "api.v1.routes.ws",
+            "api.v1.routes.auth"
         ]
     )
 
