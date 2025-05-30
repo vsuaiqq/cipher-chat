@@ -129,6 +129,8 @@ class ChatTab(QWidget):
         self.message_input.setPlaceholderText("Enter message..." if enabled else tooltip)
 
     def append_message(self, sender: str, text: str, timestamp: str, is_own: bool, is_file: bool = False, file_name: Optional[str] = None, file_path: Optional[str] = None, file_bytes: Optional[bytes] = None):
+        if sender == 'system' and text == '[Decryption key missing]':
+            self.append_system_message("🔒 You were not online during the key exchange for this message, so decryption is not possible.")
         try:
             dt_obj = datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
             formatted_time = dt_obj.strftime('%H:%M:%S')

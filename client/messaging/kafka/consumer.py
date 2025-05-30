@@ -1,11 +1,12 @@
 import asyncio
 import json
 from aiokafka import AIOKafkaConsumer
-
+import uuid
 class KafkaEventConsumer:
-    def __init__(self, bootstrap_servers: str, topics: list):
+    def __init__(self, bootstrap_servers: str, topics: list, group_id: str):
         self.topics = topics
         self.bootstrap_servers = bootstrap_servers
+        self.group_id = group_id
         self._consumer: AIOKafkaConsumer | None = None
 
     async def start(self):
@@ -13,7 +14,8 @@ class KafkaEventConsumer:
             *self.topics,
             bootstrap_servers=self.bootstrap_servers,
             value_deserializer=lambda m: json.loads(m.decode('utf-8')),
-            auto_offset_reset='latest',
+            auto_offset_reset='earliest',
+            group_id=self.group_id,
             enable_auto_commit=True
         )
         await self._consumer.start()

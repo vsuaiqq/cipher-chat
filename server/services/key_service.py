@@ -1,15 +1,13 @@
-import json
-
 from repositories.chat_repository import ChatRepository
-from infrastructure.messaging.websocket.connection_manager import ConnectionManager
+from infrastructure.messaging.kafka.producer import KafkaEventProducer
 from db.models.chat import ChatStatus
 from api.v1.schemas.key import GetDHParamsResponse, StorePublicKeyRequest, StorePublicKeyResponse, GetParticipantKeyResponse
 
 class KeyService:
 
-    def __init__(self, repo: ChatRepository, connection_manager: ConnectionManager):
+    def __init__(self, repo: ChatRepository, producer: KafkaEventProducer):
         self.repo = repo
-        self.connection_manager = connection_manager
+        self.producer = producer
 
     async def get_chat_dh_params(self, chat_id: str) -> GetDHParamsResponse:
         chat = await self.repo.get_chat(chat_id)
@@ -38,11 +36,10 @@ class KeyService:
         other_public_key = other_participant.public_key if other_participant else None
         
         if all_keys_exchanged:
-            notification = json.dumps({
+            await self.producer.send_event("chat_messages", {
                 "type": "encryption_ready",
                 "chat_id": data.chat_id
             })
-            await self.connection_manager.send_message(data.chat_id, "system", notification)
         
         return StorePublicKeyResponse(
             chat_id=data.chat_id,
@@ -67,4 +64,3 @@ class KeyService:
             participant_id=other_participant.user_id if other_participant else None,
             public_key=other_public_key
         )
-        

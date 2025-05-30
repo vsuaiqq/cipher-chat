@@ -16,7 +16,6 @@ from PyQt5.QtGui import QIcon, QGuiApplication
 from PyQt5.QtWidgets import QPushButton, QStyle
 
 from messaging.kafka.consumer import KafkaEventConsumer
-from messaging.websocket.websocket_client import WebSocketClient
 from crypto.diffie_hellman.diffie_hellman import DiffieHellman
 from crypto.base.key import derive_cipher_key_16
 from views.dialogs.create_chat import CreateChatDialog
@@ -47,15 +46,14 @@ class MainWindow(QMainWindow):
         self.on_logout = on_logout
 
         api_base_url = os.environ.get("CHAT_API_URL", "http://localhost:8000")
-        ws_base_url = os.environ.get("CHAT_WS_URL", "ws://localhost:8000")
 
         self.api_client = api_client
-        self.ws_client = WebSocketClient(base_url=ws_base_url, parent=self)
         self.kafka_thread = QThread()
         self.kafka_worker = KafkaWorker(
             kafka_consumer=KafkaEventConsumer(
                 bootstrap_servers="localhost:29092",
-                topics=["chat_messages"]
+                topics=["chat_messages"],
+                group_id=self.user_id
             )
         )
 
@@ -98,11 +96,31 @@ class MainWindow(QMainWindow):
         asyncio.create_task(self.async_init())
 
     async def async_init(self):
-        self.connect_ws_signals()
         self.load_chats()
     
     def kafka_producer_callback(self, data):
+        print('\n\n', data, '\n\n')
         msg_type = data.get("type")
+        chat_id = data.get("chat_id", None)
+
+        chats = self.db_manager.get_chats()
+        exists = any(chat["chat_id"] == chat_id for chat in chats)
+        if not exists:
+            return
+
+        if msg_type == "user_left":
+            logger.info(f"User {data.get('user_id')} left chat {chat_id}")
+            self.on_user_left({
+                'chat_id': chat_id,
+                'user_id': data['user_id']
+            })
+        elif msg_type == "encryption_ready":
+            logger.info(f"Encryption ready for chat {chat_id}")
+            self.on_encryption_ready(chat_id)
+        elif msg_type == "chat_closed":
+            logger.info(f"Chat {chat_id} closed by server/creator.")
+            self.on_chat_closed_by_server(chat_id)
+
         msg_data = data.get("data", {})
         recipient_id = msg_data.get("recipient")
         chat_id = msg_data.get("chat_id")
@@ -177,14 +195,6 @@ class MainWindow(QMainWindow):
             if self.on_logout:
                self.on_logout()
 
-    def connect_ws_signals(self):
-        self.ws_client.connected.connect(self.on_ws_connected)
-        self.ws_client.disconnected.connect(self.on_ws_disconnected)
-        self.ws_client.encryption_ready.connect(self.on_encryption_ready)
-        self.ws_client.error_occurred.connect(self.on_ws_error)
-        self.ws_client.chat_closed_by_server.connect(self.on_chat_closed_by_server)
-        self.ws_client.user_left.connect(self.on_user_left)
-
     def get_current_chat_tab(self) -> Optional[ChatTab]:
         current_widget = self.chat_tabs.currentWidget()
         if isinstance(current_widget, ChatTab):
@@ -243,12 +253,20 @@ class MainWindow(QMainWindow):
         self.open_chat_tab(chat_id)
 
     def open_chat_tab(self, chat_id: str):
+        try:
+            data = self.api_client.get_encryption_status(chat_id, self.user_id)
+        except requests.exceptions.HTTPError as e:
+            if e.response.status_code == 400:
+                QMessageBox.warning(self, "Chat is closed", "This chat is no longer available for secure messaging.")
+                return
+            else:
+                raise  # проброс других ошибок
+
         for i in range(self.chat_tabs.count()):
             widget = self.chat_tabs.widget(i)
             if isinstance(widget, ChatTab) and widget.chat_id == chat_id:
                 self.chat_tabs.setCurrentIndex(i)
                 logger.debug(f"Switched to existing tab for chat {chat_id}")
-                self.activate_chat_connection(chat_id)
                 return
 
         logger.info(f"Opening new tab for chat {chat_id}")
@@ -276,17 +294,26 @@ class MainWindow(QMainWindow):
         if not self.chat_tabs.tabBar().isVisible():
             self.chat_tabs.tabBar().setVisible(True)
             if isinstance(self.chat_tabs.widget(0), QLabel):
+                logger.debug(f"closing 0 tab chat")
+                logger.debug(f"closing 0 tab chat")
+                logger.debug(f"closing 0 tab chat")
+                logger.debug(f"closing 0 tab chat")
+                print('\n\n\n', 'REMOVING TAB 301 line', '\n\n\n')
                 self.chat_tabs.removeTab(0)
 
         self.load_chat_history(chat_id, chat_widget)
-
-        self.activate_chat_connection(chat_id)
 
         if chat_id in self.chat_keys:
             chat_widget.set_send_button_state(True)
         else:
             chat_widget.set_send_button_state(False)
             chat_widget.append_system_message("Establishing secure connection...")
+        
+        if data.get("encryption_ready"):
+                self.on_encryption_ready(chat_id)
+        else:
+            chat_widget.set_send_button_state(False)
+            chat_widget.append_system_message("🔐 Establishing secure connection...")
 
     def load_chat_history(self, chat_id: str, chat_widget: ChatTab):
         logger.info(f"Loading message history for chat {chat_id}")
@@ -317,11 +344,14 @@ class MainWindow(QMainWindow):
         if isinstance(widget, ChatTab):
             chat_id_to_close = widget.chat_id
             logger.info(f"Closing tab for chat {chat_id_to_close}")
+            logger.info(f"Closing tab for chat {chat_id_to_close}")
+            logger.info(f"Closing tab for chat {chat_id_to_close}")
+            logger.info(f"Closing tab for chat {chat_id_to_close}")
+            print('\n\n\n', 'REMOVING TAB 350 line', '\n\n\n')
             self.chat_tabs.removeTab(index)
 
             if self.current_chat_id == chat_id_to_close:
                 logger.debug(f"Stopping WebSocket as active chat tab {chat_id_to_close} is closing.")
-                self.ws_client.stop()
                 self.current_chat_id = None
                 self.statusBar().showMessage("No active chat.")
 
@@ -341,30 +371,12 @@ class MainWindow(QMainWindow):
 
         if new_chat_id != self.current_chat_id:
             logger.debug(f"Tab changed. Old: {self.current_chat_id}, New: {new_chat_id}")
-            if self.current_chat_id and self.ws_client.isRunning():
-                logger.info(f"Stopping WebSocket for previous chat {self.current_chat_id}")
-                self.ws_client.stop()
 
             if new_chat_id:
-                self.activate_chat_connection(new_chat_id)
+                i = 0
             else:
                 self.current_chat_id = None
                 self.statusBar().showMessage("No active chat selected.")
-
-    def activate_chat_connection(self, chat_id: str):
-        if self.current_chat_id == chat_id and self.ws_client.isRunning():
-            logger.debug(f"WebSocket connection already active for chat {chat_id}")
-            return
-
-        if self.ws_client.isRunning():
-            logger.info(f"Stopping existing WS connection for {self.current_chat_id} before switching.")
-            self.ws_client.stop()
-
-        logger.info(f"Activating WebSocket connection for chat {chat_id}...")
-        self.current_chat_id = chat_id
-        self.ws_client.set_chat(chat_id, self.user_id)
-        self.ws_client.start()
-        self.statusBar().showMessage(f"Connecting to chat {chat_id[:8]}...")
 
     def create_chat_dialog(self):
         dialog = CreateChatDialog(self)
@@ -639,6 +651,8 @@ class MainWindow(QMainWindow):
         logger.debug(f"Preparing to send message to chat {chat_id} using {algorithm.name}")
         current_tab.show_progress("Encrypting...")
 
+        print('\n\n', f'KEY: {aes_key}', '\n\n')
+
         self.encryption_worker = EncryptionWorker(
             crypto_manager=self.crypto_manager,
             algorithm=algorithm,
@@ -828,7 +842,6 @@ class MainWindow(QMainWindow):
 
     @pyqtSlot(dict)
     def handle_incoming_message(self, msg_data: dict):
-        print('\n\n', msg_data, '\n\n')
         chat_id = msg_data.get("chat_id")
         chat_data = self.db_manager.get_chat_encryption_params(chat_id)
         sender = msg_data.get("sender")
@@ -847,20 +860,23 @@ class MainWindow(QMainWindow):
             if isinstance(widget, ChatTab) and widget.chat_id == chat_id:
                 target_tab = widget
                 break
+        
+        print('\n\n', self.chat_tabs.widget(0), '\n\n')
 
         if not target_tab:
             logger.warning(f"Received message for chat {chat_id}, but no corresponding tab is open. Storing message.")
 
         aes_key = self.chat_keys.get(chat_id)
+        print('\n\n', f'KEY: {aes_key}', '\n\n')
         if not aes_key:
             logger.error(f"Cannot decrypt message {message_id} for chat {chat_id}: AES key not found.")
             self.db_manager.save_message(
-                message_id, chat_id, sender, timestamp,
+                message_id, chat_id, 'system', timestamp,
                 encrypted_message_b64, "[Decryption key missing]", iv_b64,
                 encryption_mode.name, padding_mode.name, is_file=False
             )
             if target_tab:
-                target_tab.append_system_message(f"Error: Received a message but couldn't decrypt it (key missing).")
+                target_tab.append_system_message("🔒 You were not online during the key exchange for this message, so decryption is not possible.")
             return
 
         if target_tab:
@@ -1031,6 +1047,8 @@ class MainWindow(QMainWindow):
         target_tab = self.find_chat_tab(chat_id)
         if target_tab:
             target_tab.update_progress(100)
+        
+        print('\n\n', 'target tab', target_tab, '\n\n')
 
         decrypted_text = None
         file_save_path = None
@@ -1048,7 +1066,6 @@ class MainWindow(QMainWindow):
                     try:
                         with open(save_path, "wb") as f:
                             f.write(decrypted_bytes)
-                        print('\n SAVE PATH', save_path, '\n\n')
                         file_save_path = str(save_path)
                         decrypted_text = f"[File saved to: {file_save_path}]"
                     except IOError as e:
@@ -1152,31 +1169,6 @@ class MainWindow(QMainWindow):
 
         menu.exec_(self.chats_list.viewport().mapToGlobal(position))
 
-    def delete_local_chat_data(self, chat_id):
-        reply = QMessageBox.question(self, 'Delete Local Data',
-                                      f"Are you sure you want to permanently delete all local messages and keys for chat {chat_id[:8]}...?\n"
-                                      "This will NOT remove you from the chat on the server.",
-                                      QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-
-        if reply == QMessageBox.Yes:
-            logger.info(f"Deleting local data for chat {chat_id}...")
-            self.close_tab_if_open(chat_id)
-
-            if self.current_chat_id == chat_id:
-                self.ws_client.stop()
-                self.current_chat_id = None
-                self.statusBar().showMessage("No active chat.")
-
-            self.remove_chat_from_list(chat_id)
-
-            self.db_manager.delete_chat(chat_id)
-
-            self.chat_keys.pop(chat_id, None)
-
-            logger.info(f"Local data deleted for chat {chat_id}.")
-            QMessageBox.information(self, "Local Data Deleted", f"Local data for chat {chat_id[:8]}... has been deleted.")
-            self.statusBar().showMessage(f"Deleted local data for chat {chat_id[:8]}.")
-
     def leave_chat(self, chat_id):
         reply = QMessageBox.question(self, 'Leave Chat',
                                      f"Are you sure you want to leave chat {chat_id[:8]}...?\n"
@@ -1264,7 +1256,6 @@ class MainWindow(QMainWindow):
 
         if self.current_chat_id == chat_id:
             logger.info(f"Stopping WebSocket as chat {chat_id} is being left/closed.")
-            self.ws_client.stop()
             self.current_chat_id = None
             self.statusBar().showMessage("No active chat.")
 
@@ -1281,8 +1272,13 @@ class MainWindow(QMainWindow):
             widget = self.chat_tabs.widget(i)
             if isinstance(widget, ChatTab) and widget.chat_id == chat_id:
                 logger.debug(f"Found open tab for chat {chat_id} at index {i}. Closing it.")
+                logger.debug(f"Found open tab for chat {chat_id} at index {i}. Closing it.")
+                logger.debug(f"Found open tab for chat {chat_id} at index {i}. Closing it.")
+                logger.debug(f"Found open tab for chat {chat_id} at index {i}. Closing it.")
                 is_current = (self.current_chat_id == chat_id)
                 if is_current: self.current_chat_id = None
+
+                print('\n\n\n', 'REMOVING TAB 1280 line', '\n\n\n')
 
                 self.chat_tabs.removeTab(i)
 
@@ -1302,44 +1298,6 @@ class MainWindow(QMainWindow):
                 logger.debug(f"Removed chat {chat_id} from list widget.")
                 break
 
-    @pyqtSlot()
-    def on_ws_connected(self):
-        logger.info(f"WebSocket connected successfully for chat {self.current_chat_id}.")
-        self.statusBar().showMessage(f"Connected to chat {self.current_chat_id[:8]}...")
-        current_tab = self.get_current_chat_tab()
-        if current_tab and self.current_chat_id in self.chat_keys:
-            current_tab.set_send_button_state(True)
-            self.statusBar().showMessage(f"Chat {self.current_chat_id[:8]} is active and secure.")
-        elif current_tab:
-            current_tab.set_send_button_state(False)
-            self.statusBar().showMessage(f"Connected to {self.current_chat_id[:8]}. Establishing secure channel...")
-
-    @pyqtSlot()
-    def on_ws_disconnected(self):
-        if self.ws_client._stop_event.is_set():
-            logger.info(f"WebSocket disconnected gracefully for chat {self.current_chat_id}.")
-        else:
-            logger.warning(f"WebSocket disconnected unexpectedly for chat {self.current_chat_id}.")
-            self.statusBar().showMessage(f"Disconnected from chat {self.current_chat_id[:8]}. Retrying soon?")
-            current_tab = self.get_current_chat_tab()
-            if current_tab:
-                current_tab.set_send_button_state(False)
-                current_tab.append_system_message("Connection lost.")
-
-    @pyqtSlot(str)
-    def on_ws_error(self, error_message: str):
-        logger.error(f"WebSocket Error: {error_message}")
-        self.statusBar().showMessage(f"WebSocket Error: {error_message}")
-        if "refused" in error_message.lower() or "timed out" in error_message.lower():
-            QMessageBox.critical(self, "WebSocket Error", f"Connection Error: {error_message}\nPlease check server status and network connection.")
-        else:
-            QMessageBox.warning(self, "WebSocket Error", error_message)
-
-        current_tab = self.get_current_chat_tab()
-        if current_tab:
-            current_tab.set_send_button_state(False)
-            current_tab.append_system_message(f"Connection error: {error_message}")
-
     @pyqtSlot(str)
     def on_chat_closed_by_server(self, chat_id: str):
         logger.info(f"Received signal that chat {chat_id} was closed by the server/creator.")
@@ -1349,6 +1307,7 @@ class MainWindow(QMainWindow):
 
     @pyqtSlot(dict)
     def on_user_left(self, data: dict):
+        print('\n\n LEFTING WTF \n\n')
         chat_id = data.get("chat_id")
         user_id = data.get("user_id")
         logger.info(f"User {user_id} left chat {chat_id}.")
@@ -1367,21 +1326,22 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         logger.info("Close event triggered. Cleaning up...")
-        if self.ws_client.isRunning():
-            logger.info("Stopping WebSocket client thread...")
-            self.ws_client.stop()
-            self.ws_client.wait(2000)
-            if self.ws_client.isRunning():
-                 logger.warning("WebSocket thread did not stop gracefully.")
+
+        if self.kafka_thread:
+            self.kafka_worker.stop()
+        if self.kafka_thread and self.kafka_thread.isRunning():
+            self.kafka_thread.quit()
+            self.kafka_thread.wait()
 
         if self.encryption_worker and self.encryption_worker.isRunning():
             logger.info("Stopping active encryption worker...")
             self.encryption_worker.cancel()
-            self.encryption_worker.wait(500)
+            self.encryption_worker.wait()
+
         if self.decryption_worker and self.decryption_worker.isRunning():
             logger.info("Stopping active decryption worker...")
             self.decryption_worker.cancel()
-            self.decryption_worker.wait(500)
+            self.decryption_worker.wait()
 
         self.db_manager.close_db()
 

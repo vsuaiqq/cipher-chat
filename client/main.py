@@ -3,6 +3,7 @@ import logging
 import asyncio
 from PyQt5.QtWidgets import QApplication
 from qasync import QEventLoop
+#from qt_material import apply_stylesheet
 
 from services.api_client import ApiClient
 from services.database_manager import DatabaseManager
@@ -49,6 +50,7 @@ if __name__ == '__main__':
 
     login_window = LoginWindow(api_client, on_login_success=on_login_success)
     login_window.show()
+    #apply_stylesheet(app, theme='dark_cyan.xml')
 
     with loop:
         loop.run_forever()

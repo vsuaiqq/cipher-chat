@@ -69,6 +69,10 @@ class ApiClient:
     def get_participant_key(self, chat_id, user_id):
         params = {"user_id": user_id}
         return self._request("get", f"/key/{chat_id}/participant_key", params=params)
+    
+    def get_encryption_status(self, chat_id, user_id):
+        params = {"chat_id": chat_id, "user_id": user_id}
+        return self._request("get", f"/chat/{chat_id}/{user_id}/encryption_status", params=params)
 
     def send_message(self, chat_id, user_id, encrypted_message, iv_nonce,
                      encryption_mode, padding_mode, timestamp, is_file=False, file_name=None):

@@ -7,7 +7,8 @@ from api.v1.schemas.chat import (
     JoinChatRequest, JoinChatResponse, 
     CloseChatRequest, CloseChatResponse, 
     LeaveChatRequest, LeaveChatResponse, 
-    CreateChatRequest, CreateChatResponse
+    CreateChatRequest, CreateChatResponse,
+    GetChatEncryptionStatusResponse
 )
 
 router = APIRouter(prefix="/chat", tags=["Chat"])
@@ -43,3 +44,12 @@ async def close_chat(
     chat_service: ChatService = Depends(Provide[Container.services.provided.chat])
 ):
     return await chat_service.close_chat(request)
+
+@router.get("/{chat_id}/{user_id}/encryption_status", response_model=GetChatEncryptionStatusResponse)
+@inject
+async def close_chat(
+    chat_id: str,
+    user_id: str,
+    chat_service: ChatService = Depends(Provide[Container.services.provided.chat])
+):
+    return await chat_service.get_chat_encryption_status(chat_id, user_id)

@@ -1,27 +1,27 @@
 import logging
-import json
 from uuid import uuid4
 from datetime import datetime
 from fastapi import HTTPException
 
 from diffie_hellman.diffie_hellman import DiffieHellman
-from infrastructure.messaging.websocket.connection_manager import ConnectionManager
+from infrastructure.messaging.kafka.producer import KafkaEventProducer
 from repositories.chat_repository import ChatRepository
 from db.models.chat import Chat, Participant, ChatStatus
 from api.v1.schemas.chat import (
     JoinChatRequest, JoinChatResponse, 
     CloseChatRequest, CloseChatResponse, 
     LeaveChatRequest, LeaveChatResponse, 
-    CreateChatRequest, CreateChatResponse
+    CreateChatRequest, CreateChatResponse,
+    GetChatEncryptionStatusResponse
 )
 
 logger = logging.getLogger(__name__)
 
 
 class ChatService:
-    def __init__(self, repo: ChatRepository, connection_manager: ConnectionManager):
+    def __init__(self, repo: ChatRepository, producer: KafkaEventProducer):
         self.repo = repo
-        self.connection_manager = connection_manager
+        self.producer = producer
 
     async def create_chat(self, data: CreateChatRequest) -> CreateChatResponse:
         chat_id = str(uuid4())
@@ -70,13 +70,13 @@ class ChatService:
             await self.repo.set_chat_status(data.chat_id, ChatStatus.active)
         
         chat = await self.repo.get_chat(data.chat_id)
-        notification = json.dumps({
+
+        await self.producer.send_event("chat_messages", {
             "type": "user_joined",
             "chat_id": data.chat_id,
             "user_id": data.user_id ,
             "status": chat.status
         })
-        await self.connection_manager.send_message(data.chat_id, "system", notification)
 
         logger.info(f"User {data.user_id } joined chat {data.chat_id}")
         
@@ -97,19 +97,23 @@ class ChatService:
 
         chat = await self.repo.get_chat(data.chat_id)
 
+        is_creator =  chat is not None and chat.creator_id == data.user_id
+
         participants = await self.repo.get_participants(data.chat_id)
-        if not participants or len(participants) == 0:
-            await self.repo.delete_chat(chat.id)
+        if not participants or len(participants) == 0 or is_creator:
+            await self.close_chat(CloseChatRequest(
+                chat_id=data.chat_id,
+                user_id=chat.creator_id
+            ))
             logger.info(f"Chat {data.chat_id} deleted — no participants")
         else:
             await self.repo.set_chat_status(data.chat_id, ChatStatus.waiting)
 
-        notification = json.dumps({
+        await self.producer.send_event("chat_messages", {
             "type": "user_left",
             "chat_id": data.chat_id,
             "user_id": data.user_id
         })
-        await self.connection_manager.send_message(data.chat_id, "system", notification)
 
         logger.info(f"User {data.chat_id} left chat {data.chat_id}")
         return LeaveChatResponse(
@@ -125,16 +129,35 @@ class ChatService:
 
         await self.repo.delete_chat(chat.id)
 
-        notification = json.dumps({
+        await self.producer.send_event("chat_messages", {
             "type": "chat_closed",
             "chat_id": data.chat_id,
             "closed_by": data.user_id,
             "timestamp": datetime.utcnow().isoformat()
         })
-        await self.connection_manager.send_message(data.chat_id, "system", notification)
 
         logger.info(f"Chat {data.chat_id} closed by creator {data.user_id}")
         return CloseChatResponse(
             chat_id=data.chat_id,
             user_id=data.user_id
+        )
+
+    async def get_chat_encryption_status(self, chat_id: str, user_id: str) -> GetChatEncryptionStatusResponse:
+        chat = await self.repo.get_chat(chat_id)
+    
+        participants = await self.repo.get_participants(chat_id)
+
+        if not chat or user_id not in [p.user_id for p in participants]:
+            raise HTTPException(status_code=400, detail="Cannot get chat encryption status")
+
+        chat_status = await self.repo.get_chat_status(chat_id)
+
+        print(chat_status)
+
+        is_ready = chat_status == ChatStatus.secure
+
+        return GetChatEncryptionStatusResponse(
+            chat_id=chat_id,
+            user_id=user_id,
+            encryption_ready=is_ready
         )

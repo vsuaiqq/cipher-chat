@@ -6,7 +6,6 @@ aiokafka
 python-dotenv
 python-multipart
 dependency_injector
-websockets
 sqlalchemy
 asyncpg
 alembic

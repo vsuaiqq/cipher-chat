@@ -54,3 +54,7 @@ class LeaveChatResponse(BaseChatActionMeta):
 
 class CloseChatResponse(BaseChatActionMeta):
     status: Literal['closed'] = Field(default='closed')
+
+class GetChatEncryptionStatusResponse(BaseChatActionMeta):
+    status: Literal['success'] = Field(default='success')
+    encryption_ready: bool

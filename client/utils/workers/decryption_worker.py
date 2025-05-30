@@ -56,8 +56,9 @@ class DecryptionWorker(QThread):
         finally:
             self._is_running = False
 
-
     def cancel(self):
         if self._is_running:
             self.cancelled = True
+            self.quit()
+            self.wait()
             logger.info("Decryption cancellation requested.")

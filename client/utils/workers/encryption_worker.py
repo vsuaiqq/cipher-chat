@@ -62,4 +62,6 @@ class EncryptionWorker(QThread):
     def cancel(self):
         if self._is_running:
             self._cancelled = True
+            self.quit()
+            self.wait()
             logger.info("Encryption cancellation requested.")
