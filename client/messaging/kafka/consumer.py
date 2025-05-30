@@ -1,7 +1,7 @@
 import asyncio
 import json
 from aiokafka import AIOKafkaConsumer
-import uuid
+
 class KafkaEventConsumer:
     def __init__(self, bootstrap_servers: str, topics: list, group_id: str):
         self.topics = topics

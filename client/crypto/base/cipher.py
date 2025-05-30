@@ -1,7 +1,6 @@
 from abc import ABC, abstractmethod
 from typing import Optional, Callable
 import os
-import time
 
 from crypto.base.modes import PaddingMode, CipherMode
 

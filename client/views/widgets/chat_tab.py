@@ -11,7 +11,7 @@ from PyQt5.QtWidgets import (QWidget, QVBoxLayout,
                              QSlider, QToolButton, QSizePolicy,
                              QGraphicsView, QGraphicsScene)
 from PyQt5.QtCore import Qt, pyqtSignal, QUrl, QSizeF
-from PyQt5.QtGui import QPixmap, QImage, QFontMetrics
+from PyQt5.QtGui import QPixmap, QImage, QFontMetrics, QTextOption
 from PyQt5.QtMultimedia import QMediaPlayer, QMediaContent
 from PyQt5.QtMultimediaWidgets import QGraphicsVideoItem
 
@@ -131,6 +131,7 @@ class ChatTab(QWidget):
     def append_message(self, sender: str, text: str, timestamp: str, is_own: bool, is_file: bool = False, file_name: Optional[str] = None, file_path: Optional[str] = None, file_bytes: Optional[bytes] = None):
         if sender == 'system' and text == '[Decryption key missing]':
             self.append_system_message("🔒 You were not online during the key exchange for this message, so decryption is not possible.")
+            return
         try:
             dt_obj = datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
             formatted_time = dt_obj.strftime('%H:%M:%S')
@@ -409,14 +410,30 @@ class ChatTab(QWidget):
             save_button.clicked.connect(save_file)
             layout.addWidget(save_button)
         else:
-            message_label = QLabel()
-            message_label.setText(f"<span style='color: #eeeeee; font-size: 14px; line-height: 1.4;'>{text}</span>")
-            message_label.setStyleSheet("QLabel { background: transparent; }")
-            message_label.setWordWrap(True)
-            message_label.setMaximumWidth(280)
-            message_label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
-            message_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            layout.addWidget(message_label)
+            message_text = QTextEdit()
+            message_text.setReadOnly(True)
+            message_text.setHtml(
+                f"<div style='color: #eeeeee; font-size: 14px; line-height: 1.4;'>"
+                f"{text}"
+                f"</div>"
+            )
+            message_text.setStyleSheet("""
+                QTextEdit {
+                    background: transparent;
+                    border: none;
+                    padding: 0;
+                }
+            """)
+            message_text.setWordWrapMode(QTextOption.WrapAnywhere)
+            message_text.setMaximumWidth(280)
+            message_text.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
+
+            document = message_text.document()
+            document.setTextWidth(280)
+            height = document.size().height()
+            message_text.setFixedHeight(height + 4)
+
+            layout.addWidget(message_text)
 
         wrapper = QWidget()
         wrapper.setStyleSheet("QWidget { background: transparent; }")
@@ -424,7 +441,6 @@ class ChatTab(QWidget):
         wrapper_layout.setContentsMargins(20, 8, 20, 8)
         wrapper_layout.setAlignment(Qt.AlignRight if is_own else Qt.AlignLeft)
         
-        # Добавляем отступы для создания "хвостика" бабла
         if is_own:
             wrapper_layout.addStretch(1)
             wrapper_layout.addWidget(bubble, 0)

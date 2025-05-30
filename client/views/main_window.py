@@ -307,10 +307,9 @@ class MainWindow(QMainWindow):
             chat_widget.set_send_button_state(True)
         else:
             chat_widget.set_send_button_state(False)
-            chat_widget.append_system_message("Establishing secure connection...")
         
         if data.get("encryption_ready"):
-                self.on_encryption_ready(chat_id)
+            self.on_encryption_ready(chat_id)
         else:
             chat_widget.set_send_button_state(False)
             chat_widget.append_system_message("🔐 Establishing secure connection...")
