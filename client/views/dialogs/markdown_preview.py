@@ -8,10 +8,8 @@ class MarkdownPreviewDialog(QDialog):
         self.setWindowTitle(title)
         self.setMinimumSize(800, 600)
 
-        # Рендерим markdown в HTML
         html_content = markdown.markdown(markdown_text, extensions=["fenced_code", "tables"])
 
-        # Встраиваем CSS и JS подсветки (через Highlight.js)
         full_html = f"""
         <html>
         <head>

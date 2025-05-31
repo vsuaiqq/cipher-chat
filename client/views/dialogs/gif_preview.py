@@ -5,7 +5,7 @@ from PyQt5.QtCore import Qt, QBuffer, QByteArray, QSize, QIODevice
 class GifPreviewDialog(QDialog):
     def __init__(self, gif_bytes, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("GIF-превью")
+        self.setWindowTitle("gif preview")
         self.setWindowModality(Qt.ApplicationModal)
         self.setAttribute(Qt.WA_DeleteOnClose)
 

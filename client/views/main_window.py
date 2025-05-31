@@ -22,7 +22,7 @@ from views.dialogs.create_chat import CreateChatDialog
 from views.dialogs.join_chat import JoinChatDialog
 from views.widgets.chat_tab import ChatTab
 from services.api_client import ApiClient
-from services.database_manager import DatabaseManager
+from services.database_manager import Database
 from utils.cryptography_manager import CryptographyManager
 from utils.workers.decryption_worker import DecryptionWorker
 from utils.workers.encryption_worker import EncryptionWorker
@@ -33,12 +33,53 @@ logging.basicConfig(level=logging.INFO,
                     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger("SecureChat")
 
+
 class MainWindow(QMainWindow):
 
-    def __init__(self, user_id, api_client: ApiClient, db_manager: DatabaseManager, on_logout = None):
+    def __init__(self, user_id, api_client: ApiClient, db_manager: Database, on_logout=None):
         super().__init__()
-        self.setWindowTitle("ShadowTalk")
+        self.setWindowTitle("ServiceChat")
         self.resize(800, 600)
+
+        # Установка светло-зеленого стиля
+        self.setStyleSheet("""
+            QMainWindow {
+                background-color: #e8f5e9;
+            }
+            QPushButton {
+                background-color: #e8f5e9;
+                border: 1px solid #81c784;
+                padding: 5px;
+                border-radius: 3px;
+                min-width: 80px;
+            }
+            QPushButton:hover {
+                background-color: #a5d6a7;
+            }
+            QListWidget {
+                background-color: grey;
+                border: 1px solid #81c784;
+            }
+            QTabWidget::pane {
+                border: 1px solid #81c784;
+                background: white;
+            }
+            QTabBar::tab {
+                background: #c8e6c9;
+                border: 1px solid #81c784;
+                padding: 5px;
+            }
+            QTabBar::tab:selected {
+                background: #a5d6a7;
+            }
+            QLabel {
+                color: #2e7d32;
+            }
+            QStatusBar {
+                background-color: #c8e6c9;
+                color: #2e7d32;
+            }
+        """)
 
         self.user_id = user_id
         logger.info(f"Client User ID: {self.user_id}")
@@ -81,25 +122,23 @@ class MainWindow(QMainWindow):
         self.setStatusBar(self.status_bar)
 
         self.user_id_label = QLabel(f"Your User ID: {self.user_id}")
-        self.user_id_label.setCursor(Qt.PointingHandCursor)  # курсор как у ссылки
+        self.user_id_label.setCursor(Qt.PointingHandCursor)
         self.user_id_label.setToolTip("Click to copy your User ID")
-        self.user_id_label.mousePressEvent = self.copy_user_id_to_clipboard  # обработчик клика
+        self.user_id_label.mousePressEvent = self.copy_user_id_to_clipboard
 
         self.status_bar.addPermanentWidget(self.user_id_label)
 
-    
     def copy_user_id_to_clipboard(self, event):
         QGuiApplication.clipboard().setText(self.user_id)
         self.statusBar().showMessage("User ID copied to clipboard", 2000)
-    
+
     def run_async_init(self):
         asyncio.create_task(self.async_init())
 
     async def async_init(self):
         self.load_chats()
-    
+
     def kafka_producer_callback(self, data):
-        print('\n\n', data, '\n\n')
         msg_type = data.get("type")
         chat_id = data.get("chat_id", None)
 
@@ -147,7 +186,8 @@ class MainWindow(QMainWindow):
         self.chats_list = QListWidget()
         self.chats_list.itemDoubleClicked.connect(self.on_chat_selected)
 
-        chat_buttons_layout = QHBoxLayout()
+        # Измененное расположение кнопок - вертикально
+        chat_buttons_layout = QVBoxLayout()
         self.create_chat_button = QPushButton("New Chat")
         self.create_chat_button.clicked.connect(self.create_chat_dialog)
         self.join_chat_button = QPushButton("Join Chat")
@@ -155,6 +195,7 @@ class MainWindow(QMainWindow):
 
         chat_buttons_layout.addWidget(self.create_chat_button)
         chat_buttons_layout.addWidget(self.join_chat_button)
+        chat_buttons_layout.setSpacing(5)  # Уменьшаем расстояние между кнопками
 
         left_layout.addWidget(QLabel("Your Chats:"))
         left_layout.addWidget(self.chats_list)
@@ -162,7 +203,7 @@ class MainWindow(QMainWindow):
 
         self.logout_button = QPushButton("Logout")
         self.logout_button.clicked.connect(self.logout)
-        left_layout.addWidget(self.logout_button)
+        left_layout.addWidget(self.logout_button, alignment=Qt.AlignBottom)
 
         self.chat_tabs = QTabWidget()
         self.chat_tabs.setTabsClosable(True)
@@ -182,7 +223,7 @@ class MainWindow(QMainWindow):
 
         main_layout.addWidget(splitter)
         self.setLayout(main_layout)
-    
+
     def logout(self):
         reply = QMessageBox.question(
             self,
@@ -193,7 +234,7 @@ class MainWindow(QMainWindow):
         )
         if reply == QMessageBox.Yes:
             if self.on_logout:
-               self.on_logout()
+                self.on_logout()
 
     def get_current_chat_tab(self) -> Optional[ChatTab]:
         current_widget = self.chat_tabs.currentWidget()
@@ -260,7 +301,7 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, "Chat is closed", "This chat is no longer available for secure messaging.")
                 return
             else:
-                raise  # проброс других ошибок
+                raise
 
         for i in range(self.chat_tabs.count()):
             widget = self.chat_tabs.widget(i)
@@ -276,13 +317,13 @@ class MainWindow(QMainWindow):
             if chat['chat_id'] == chat_id:
                 chat_info = chat
                 break
-        
+
         if not chat_info:
             logger.error(f"Cannot open tab: Chat info not found in DB for {chat_id}")
             return
 
         chat_widget = ChatTab(chat_id, self.user_id, parent=self)
-        
+
         chat_widget.send_message_requested.connect(self.send_chat_message)
         chat_widget.attach_file_requested.connect(self.attach_file_dialog)
         chat_widget.cancel_operation_requested.connect(self.cancel_current_operation)
@@ -295,10 +336,6 @@ class MainWindow(QMainWindow):
             self.chat_tabs.tabBar().setVisible(True)
             if isinstance(self.chat_tabs.widget(0), QLabel):
                 logger.debug(f"closing 0 tab chat")
-                logger.debug(f"closing 0 tab chat")
-                logger.debug(f"closing 0 tab chat")
-                logger.debug(f"closing 0 tab chat")
-                print('\n\n\n', 'REMOVING TAB 301 line', '\n\n\n')
                 self.chat_tabs.removeTab(0)
 
         self.load_chat_history(chat_id, chat_widget)
@@ -307,7 +344,7 @@ class MainWindow(QMainWindow):
             chat_widget.set_send_button_state(True)
         else:
             chat_widget.set_send_button_state(False)
-        
+
         if data.get("encryption_ready"):
             self.on_encryption_ready(chat_id)
         else:
@@ -317,11 +354,10 @@ class MainWindow(QMainWindow):
     def load_chat_history(self, chat_id: str, chat_widget: ChatTab):
         logger.info(f"Loading message history for chat {chat_id}")
         messages = self.db_manager.get_messages(chat_id)
-        #chat_widget.messages_area.clear()
         if not messages:
             chat_widget.append_system_message("No messages yet.")
             return
-        
+
         messages = sorted(messages, key=lambda msg: msg['timestamp'])
 
         for msg in messages:
@@ -343,10 +379,6 @@ class MainWindow(QMainWindow):
         if isinstance(widget, ChatTab):
             chat_id_to_close = widget.chat_id
             logger.info(f"Closing tab for chat {chat_id_to_close}")
-            logger.info(f"Closing tab for chat {chat_id_to_close}")
-            logger.info(f"Closing tab for chat {chat_id_to_close}")
-            logger.info(f"Closing tab for chat {chat_id_to_close}")
-            print('\n\n\n', 'REMOVING TAB 350 line', '\n\n\n')
             self.chat_tabs.removeTab(index)
 
             if self.current_chat_id == chat_id_to_close:
@@ -383,15 +415,17 @@ class MainWindow(QMainWindow):
             algorithm = dialog.get_algorithm()
             mode = dialog.get_mode()
             padding = dialog.get_padding()
-            
+
             self.statusBar().showMessage("Creating new chat...")
             try:
-                response = self.api_client.create_chat(self.user_id, algorithm.name, mode.name if hasattr(mode, 'name') else str(mode), padding.name if hasattr(padding, 'name') else str(padding))
+                response = self.api_client.create_chat(self.user_id, algorithm.name,
+                                                       mode.name if hasattr(mode, 'name') else str(mode),
+                                                       padding.name if hasattr(padding, 'name') else str(padding))
                 chat_id = response.get("chat_id")
-                
+
                 if not chat_id:
                     raise ValueError("Invalid response from server during chat creation.")
-                
+
                 dh_params = self.api_client.get_dh_params(chat_id)
                 p = int(dh_params.get('p'))
                 g = int(dh_params.get('g'))
@@ -399,26 +433,26 @@ class MainWindow(QMainWindow):
 
                 created_at = datetime.now().isoformat()
                 self.db_manager.save_chat(
-                    chat_id, algorithm, mode, padding, created_at, 
+                    chat_id, algorithm, mode, padding, created_at,
                     "waiting_dh", is_creator=True
                 )
-                
+
                 status_indicator = " [waiting]"
                 list_item_text = f"{chat_id[:8]}... ({algorithm.name}/{mode.name}){status_indicator}"
                 self.chats_list.addItem(list_item_text)
                 item = self.chats_list.item(self.chats_list.count() - 1)
                 item.setData(Qt.UserRole, chat_id)
-                
+
                 self.statusBar().showMessage(f"Chat {chat_id[:8]} created. Waiting for participant...")
-                
+
                 self.initiate_diffie_hellman(chat_id, p, g)
-                
+
                 self.open_chat_tab(chat_id)
 
             except Exception as e:
                 logger.exception("Failed to create chat:")
-                QMessageBox.critical(self, "Chat Creation Failed", 
-                                f"Error creating chat: {str(e)}\n\n")
+                QMessageBox.critical(self, "Chat Creation Failed",
+                                     f"Error creating chat: {str(e)}\n\n")
                 self.statusBar().showMessage("Chat creation failed.")
 
     def join_chat_dialog(self):
@@ -441,7 +475,7 @@ class MainWindow(QMainWindow):
                 response = self.api_client.join_chat(chat_id, self.user_id)
                 dh_params = response.get("dh_params")
                 algorithm = EncryptionAlgorithm[response.get("algorithm")]
-                
+
                 if not dh_params:
                     dh_params = self.api_client.get_dh_params(chat_id)
 
@@ -459,7 +493,7 @@ class MainWindow(QMainWindow):
                     status="waiting_dh",
                     is_creator=False
                 )
-                
+
                 self.add_chat_to_list(chat_id, algorithm.name, "waiting_dh")
                 self.statusBar().showMessage(f"Joined chat {chat_id[:8]}. Performing key exchange...")
 
@@ -471,7 +505,8 @@ class MainWindow(QMainWindow):
                 if e.response.status_code == 404:
                     QMessageBox.critical(self, "Join Failed", f"Chat with ID '{chat_id}' not found or already closed.")
                 elif e.response.status_code == 403:
-                    QMessageBox.critical(self, "Join Failed", f"Cannot join chat '{chat_id}'. It might be full or you don't have permission.")
+                    QMessageBox.critical(self, "Join Failed",
+                                         f"Cannot join chat '{chat_id}'. It might be full or you don't have permission.")
                 else:
                     QMessageBox.critical(self, "Join Failed", f"Server error joining chat: {e}")
                 self.statusBar().showMessage("Failed to join chat.")
@@ -484,7 +519,8 @@ class MainWindow(QMainWindow):
                 if e.response.status_code == 404:
                     QMessageBox.critical(self, "Join Failed", f"Chat with ID '{chat_id}' not found or already closed.")
                 elif e.response.status_code == 403:
-                    QMessageBox.critical(self, "Join Failed", f"Cannot join chat '{chat_id}'. It might be full or you don't have permission.")
+                    QMessageBox.critical(self, "Join Failed",
+                                         f"Cannot join chat '{chat_id}'. It might be full or you don't have permission.")
                 else:
                     QMessageBox.critical(self, "Join Failed", f"Server error joining chat: {e}")
                 self.statusBar().showMessage("Failed to join chat.")
@@ -560,7 +596,7 @@ class MainWindow(QMainWindow):
         try:
             shared_secret_int = DiffieHellman.generate_shared_secret(p, other_public_key, local_private_key)
             logger.debug(f"DH: Calculated shared secret (int) for {chat_id}: {shared_secret_int}")
-            
+
             aes_key = derive_cipher_key_16(shared_secret_int)
             logger.info(f"DH: Derived AES key for chat {chat_id}.")
 
@@ -599,7 +635,8 @@ class MainWindow(QMainWindow):
             key_data = self.db_manager.get_chat_key(chat_id)
             if not key_data or not key_data.get('private_key') or not key_data.get('p'):
                 logger.error(f"Cannot complete DH for {chat_id}: Missing local private key or parameters in DB.")
-                QMessageBox.warning(self, "Key Exchange Error", "Missing local key information. Cannot complete key exchange.")
+                QMessageBox.warning(self, "Key Exchange Error",
+                                    "Missing local key information. Cannot complete key exchange.")
                 self.db_manager.update_chat_status(chat_id, "dh_failed")
                 self.update_chat_list_item(chat_id, status="dh_failed")
                 return
@@ -633,7 +670,7 @@ class MainWindow(QMainWindow):
 
         chat_id = current_tab.chat_id
         aes_key = self.chat_keys.get(chat_id)
-        
+
         if not aes_key:
             QMessageBox.warning(self, "Error", "Cannot send message: Encryption key not available for this chat.")
             return
@@ -642,15 +679,13 @@ class MainWindow(QMainWindow):
         if not chat_info:
             logger.error(f"Cannot send message: Chat info not found for {chat_id}")
             return
-            
+
         algorithm = chat_info['algorithm']
         mode = chat_info['mode']
         padding_mode = chat_info['padding']
 
         logger.debug(f"Preparing to send message to chat {chat_id} using {algorithm.name}")
         current_tab.show_progress("Encrypting...")
-
-        print('\n\n', f'KEY: {aes_key}', '\n\n')
 
         self.encryption_worker = EncryptionWorker(
             crypto_manager=self.crypto_manager,
@@ -660,7 +695,7 @@ class MainWindow(QMainWindow):
             mode=mode,
             padding_mode=padding_mode
         )
-        
+
         self.encryption_worker.progress.connect(current_tab.update_progress)
         self.encryption_worker.result.connect(
             lambda result: self.on_encryption_complete(chat_id, result, is_file=False)
@@ -671,7 +706,7 @@ class MainWindow(QMainWindow):
         self.encryption_worker.finished.connect(
             lambda: current_tab.hide_progress() if current_tab else None
         )
-        
+
         self.encryption_worker.start()
 
     def attach_file_dialog(self):
@@ -713,7 +748,6 @@ class MainWindow(QMainWindow):
             else:
                 QMessageBox.warning(self, "File Error", "Selected path is not a valid file.")
 
-
     def send_file(self, file_path: Path):
         current_tab = self.get_current_chat_tab()
         if not current_tab: return
@@ -733,12 +767,12 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "File Error", f"Could not read file: {e}")
             current_tab.hide_progress()
             return
-        
+
         chat_info = next((c for c in self.db_manager.get_chats() if c['chat_id'] == chat_id), None)
         if not chat_info:
             logger.error(f"Cannot send message: Chat info not found for {chat_id}")
             return
-            
+
         algorithm = chat_info['algorithm']
         mode = chat_info['mode']
         padding_mode = chat_info['padding']
@@ -754,12 +788,14 @@ class MainWindow(QMainWindow):
         self.encryption_worker.progress.connect(current_tab.update_progress)
         self.encryption_worker.error.connect(self.on_encryption_error)
         self.encryption_worker.result.connect(
-            lambda result_tuple: self.on_encryption_complete(chat_id, result_tuple, is_file=True, file_name=file_path.name)
+            lambda result_tuple: self.on_encryption_complete(chat_id, result_tuple, is_file=True,
+                                                             file_name=file_path.name)
         )
 
         try:
             self.encryption_worker.finished.disconnect()
-        except TypeError: pass
+        except TypeError:
+            pass
         self.encryption_worker.finished.connect(self.on_worker_finished)
 
         self.encryption_worker.start()
@@ -800,7 +836,7 @@ class MainWindow(QMainWindow):
                 file_name=file_name
             )
             message_id = response.get("message_id")
-            
+
             logger.info(f"Message/File sent successfully to {chat_id}. Message ID: {message_id}")
 
             if is_file:
@@ -817,7 +853,8 @@ class MainWindow(QMainWindow):
                     file_bytes=self.encryption_worker.data
                 )
             else:
-                original_text = self.encryption_worker.data.decode('utf-8') if self.encryption_worker else "[Original text not available]"
+                original_text = self.encryption_worker.data.decode(
+                    'utf-8') if self.encryption_worker else "[Original text not available]"
                 current_tab.append_message(self.user_id, original_text, timestamp, is_own=True)
                 self.db_manager.save_message(
                     message_id, chat_id, self.user_id, timestamp,
@@ -859,14 +896,11 @@ class MainWindow(QMainWindow):
             if isinstance(widget, ChatTab) and widget.chat_id == chat_id:
                 target_tab = widget
                 break
-        
-        print('\n\n', self.chat_tabs.widget(0), '\n\n')
 
         if not target_tab:
             logger.warning(f"Received message for chat {chat_id}, but no corresponding tab is open. Storing message.")
 
         aes_key = self.chat_keys.get(chat_id)
-        print('\n\n', f'KEY: {aes_key}', '\n\n')
         if not aes_key:
             logger.error(f"Cannot decrypt message {message_id} for chat {chat_id}: AES key not found.")
             self.db_manager.save_message(
@@ -875,7 +909,8 @@ class MainWindow(QMainWindow):
                 encryption_mode.name, padding_mode.name, is_file=False
             )
             if target_tab:
-                target_tab.append_system_message("🔒 You were not online during the key exchange for this message, so decryption is not possible.")
+                target_tab.append_system_message(
+                    "🔒 You were not online during the key exchange for this message, so decryption is not possible.")
             return
 
         if target_tab:
@@ -913,11 +948,12 @@ class MainWindow(QMainWindow):
             self.decryption_worker.progress.connect(target_tab.update_progress)
         try:
             self.decryption_worker.finished.disconnect()
-        except TypeError: pass
+        except TypeError:
+            pass
         self.decryption_worker.finished.connect(self.on_worker_finished)
 
         self.decryption_worker.start()
-    
+
     def ask_user_save_path(self, suggested_path: Path, file_name: str) -> Optional[Path]:
         options = QFileDialog.Options()
         save_path_str, _ = QFileDialog.getSaveFileName(
@@ -960,7 +996,8 @@ class MainWindow(QMainWindow):
                 encryption_mode, padding_mode, is_file=True, file_name=file_name
             )
             if target_tab:
-                target_tab.append_system_message(f"Error: Received file '{file_name}' but couldn't decrypt (key missing).")
+                target_tab.append_system_message(
+                    f"Error: Received file '{file_name}' but couldn't decrypt (key missing).")
             return
 
         download_dir = Path.home() / "Downloads" / "SecureChat"
@@ -1005,7 +1042,8 @@ class MainWindow(QMainWindow):
             self.decryption_worker.progress.connect(target_tab.update_progress)
         try:
             self.decryption_worker.finished.disconnect()
-        except TypeError: pass
+        except TypeError:
+            pass
         self.decryption_worker.finished.connect(self.on_worker_finished)
 
         self.decryption_worker.start()
@@ -1046,8 +1084,6 @@ class MainWindow(QMainWindow):
         target_tab = self.find_chat_tab(chat_id)
         if target_tab:
             target_tab.update_progress(100)
-        
-        print('\n\n', 'target tab', target_tab, '\n\n')
 
         decrypted_text = None
         file_save_path = None
@@ -1058,7 +1094,7 @@ class MainWindow(QMainWindow):
         else:
             is_binary = True
             decrypted_text = f"[Binary data, size: {len(decrypted_bytes)} bytes]"
-            
+
             if context.get("is_file", False):
                 save_path = context.get("save_path")
                 if save_path:
@@ -1194,7 +1230,8 @@ class MainWindow(QMainWindow):
 
             except requests.exceptions.HTTPError as e:
                 logger.exception(f"HTTP error leaving chat {chat_id}:")
-                QMessageBox.critical(self, "Leave Failed", f"Server error leaving chat: {e.response.status_code} - {e.response.text}")
+                QMessageBox.critical(self, "Leave Failed",
+                                     f"Server error leaving chat: {e.response.status_code} - {e.response.text}")
                 self.statusBar().showMessage(f"Failed to leave chat {chat_id[:8]}.")
             except (requests.exceptions.RequestException, ConnectionError, TimeoutError) as e:
                 logger.exception(f"Network error leaving chat {chat_id}:")
@@ -1226,7 +1263,8 @@ class MainWindow(QMainWindow):
                     error_msg = response.get("message", "Unknown reason")
                     logger.error(f"API indicated failure to close chat {chat_id}: {error_msg}")
                     if "not the creator" in error_msg.lower():
-                        QMessageBox.warning(self, "Close Failed", "You are not the creator of this chat and cannot close it.")
+                        QMessageBox.warning(self, "Close Failed",
+                                            "You are not the creator of this chat and cannot close it.")
                     else:
                         QMessageBox.warning(self, "Close Failed", f"Could not close chat: {error_msg}")
                     self.statusBar().showMessage(f"Failed to close chat {chat_id[:8]}.")
@@ -1234,11 +1272,14 @@ class MainWindow(QMainWindow):
             except requests.exceptions.HTTPError as e:
                 logger.exception(f"HTTP error closing chat {chat_id}:")
                 if e.response.status_code == 403:
-                    QMessageBox.critical(self, "Close Failed", "You do not have permission to close this chat (only the creator can).")
+                    QMessageBox.critical(self, "Close Failed",
+                                         "You do not have permission to close this chat (only the creator can).")
                 elif e.response.status_code == 404:
-                    QMessageBox.critical(self, "Close Failed", "Chat not found. It might have already been closed or deleted.")
+                    QMessageBox.critical(self, "Close Failed",
+                                         "Chat not found. It might have already been closed or deleted.")
                 else:
-                    QMessageBox.critical(self, "Close Failed", f"Server error closing chat: {e.response.status_code} - {e.response.text}")
+                    QMessageBox.critical(self, "Close Failed",
+                                         f"Server error closing chat: {e.response.status_code} - {e.response.text}")
                 self.statusBar().showMessage(f"Failed to close chat {chat_id[:8]}.")
             except (requests.exceptions.RequestException, ConnectionError, TimeoutError) as e:
                 logger.exception(f"Network error closing chat {chat_id}:")
@@ -1271,13 +1312,8 @@ class MainWindow(QMainWindow):
             widget = self.chat_tabs.widget(i)
             if isinstance(widget, ChatTab) and widget.chat_id == chat_id:
                 logger.debug(f"Found open tab for chat {chat_id} at index {i}. Closing it.")
-                logger.debug(f"Found open tab for chat {chat_id} at index {i}. Closing it.")
-                logger.debug(f"Found open tab for chat {chat_id} at index {i}. Closing it.")
-                logger.debug(f"Found open tab for chat {chat_id} at index {i}. Closing it.")
                 is_current = (self.current_chat_id == chat_id)
                 if is_current: self.current_chat_id = None
-
-                print('\n\n\n', 'REMOVING TAB 1280 line', '\n\n\n')
 
                 self.chat_tabs.removeTab(i)
 
@@ -1306,7 +1342,6 @@ class MainWindow(QMainWindow):
 
     @pyqtSlot(dict)
     def on_user_left(self, data: dict):
-        print('\n\n LEFTING WTF \n\n')
         chat_id = data.get("chat_id")
         user_id = data.get("user_id")
         logger.info(f"User {user_id} left chat {chat_id}.")

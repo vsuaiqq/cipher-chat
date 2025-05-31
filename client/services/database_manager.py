@@ -7,19 +7,18 @@ from utils.constants import EncryptionAlgorithm
 
 logging.basicConfig(level=logging.INFO,
                     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
-logger = logging.getLogger("SecureChat")
+logger = logging.getLogger("secret-chat")
 
-class DatabaseManager:
+class Database:
     
-    def __init__(self, user_id: str, db_filename="secure_chat.db"):
+    def __init__(self, user_id: str, filename ="secret-chat.db"):
         self.user_id = user_id
 
-        base_dir = Path("local_data")
+        base_dir = Path("data")
         user_dir = base_dir / user_id
         user_dir.mkdir(parents=True, exist_ok=True)
 
-        self.db_path = user_dir / db_filename
-        logger.info(f"Initializing database at: {self.db_path.resolve()}")
+        self.db_path = user_dir / filename
 
         self.init_db()
         self.migrate_db()

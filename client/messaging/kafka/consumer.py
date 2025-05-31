@@ -37,5 +37,4 @@ class KafkaEventConsumer:
         except asyncio.CancelledError:
             raise StopAsyncIteration
         except Exception as e:
-            print(f"Kafka consumer error: {e}")
             raise StopAsyncIteration

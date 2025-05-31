@@ -1,5 +1,5 @@
 from enum import Enum
 
 class EncryptionAlgorithm(Enum):
-    Camellia = 0
-    MAGENTA = 1
+    MACGUFFIN = 0
+    SERPENT = 1

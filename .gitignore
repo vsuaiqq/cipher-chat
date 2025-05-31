@@ -1,5 +1,7 @@
 *.db
 
+*.log
+
 *.md
 
 .env

@@ -4,7 +4,7 @@ from PyQt5.QtCore import Qt
 class ImagePreviewDialog(QDialog):
     def __init__(self, pixmap, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Превью изображения")
+        self.setWindowTitle("Image preview")
         self.setWindowModality(Qt.ApplicationModal)
         self.setAttribute(Qt.WA_DeleteOnClose)
 

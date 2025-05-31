@@ -3,8 +3,8 @@ from enum import Enum
 from typing import Literal
 
 class Algorithm(str, Enum):
-    magenta = "MAGENTA"
-    camellia = "Camellia"
+    macguffin = "MACGUFFIN"
+    serpent = "SERPENT"
 
 class EncryptionMode(str, Enum):
     ECB = "ECB"

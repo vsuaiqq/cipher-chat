@@ -15,7 +15,11 @@ async def register(
     auth_service: AuthService = Depends(Provide[Container.services.provided.auth])
 ):
     user = await auth_service.register(username=payload.username, password=payload.password)
-    return {"id": user.id, "username": user.username, "created_at": user.created_at}
+    return {
+        "id": user.id,
+        "username": user.username,
+        "created_at": user.created_at
+    }
 
 @router.post("/login")
 @inject
@@ -24,4 +28,6 @@ async def login(
     auth_service: AuthService = Depends(Provide[Container.services.provided.auth])
 ):
     id = await auth_service.authenticate(username=payload.username, password=payload.password)
-    return {"id": id}
+    return {
+        "id": id
+    }
